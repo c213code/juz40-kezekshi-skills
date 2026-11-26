@@ -19,6 +19,7 @@ duration, message (қысқартылған). Сұраныс/жауап дене
 import argparse
 import json
 import os
+import time
 import re
 import ssl
 import sys
@@ -66,7 +67,33 @@ def backends():
     if not found:
         die("Логтарға жол берілмеген. Не LOGS_SERVICE_URL + LOGS_SERVICE_TOKEN (juz40-vpn-logs), "
             "не KIBANA_URL (VPN қосулы болсын) керек.", 3)
-    return found
+    # Жақында түскен көзді 10 минут айналып өтеміз: әр шақыруда оның тайм-аутын күтпеу үшін.
+    alive = [mode for mode in found if not _recently_down(mode)]
+    return alive if alive and len(found) > 1 else found
+
+
+DOWN_TTL_SECONDS = 600
+
+
+def _down_marker(mode):
+    base = os.environ.get("KEZEKSHI_STATE_DIR") or os.path.expanduser("~/.kezekshi")
+    return os.path.join(base, f"logs-{mode}.down")
+
+
+def _recently_down(mode):
+    try:
+        return time.time() - os.path.getmtime(_down_marker(mode)) < DOWN_TTL_SECONDS
+    except OSError:
+        return False
+
+
+def _mark_down(mode):
+    try:
+        os.makedirs(os.path.dirname(_down_marker(mode)), exist_ok=True)
+        with open(_down_marker(mode), "w"):
+            pass
+    except OSError:
+        pass
 
 
 HINTS = {
@@ -83,6 +110,7 @@ def with_fallback(fn):
             return mode, fn(mode)
         except Unavailable as e:
             errors.append(f"- {mode}: {e}. {HINTS[mode]}")
+            _mark_down(mode)
             print(f"[{mode} қолжетімсіз, келесі көзге ауысамын]", file=sys.stderr)
     die("Логтардың бірде-бір көзі қолжетімсіз:\n" + "\n".join(errors), 2)
 

@@ -51,5 +51,18 @@ Claude Code-ты қайта аш — скиллдер тізімде шығад�
 
 ## Скиллді толықтыру
 
-Жаңа қайталанатын жағдай → `kezekshi/references/cases.md`-ге (үлгі ішінде).
+Жаңа қайталанатын жағдай → `kezekshi/references/playbooks/<бөлім>/<id>.md` (бес өріс:
+Признак, Причина, Как проверить, Решение, Ответ в чат; жеке деректерсіз). Содан кейін:
+
+```bash
+python3 kezekshi/scripts/build_playbooks.py --index-only kezekshi/references/playbooks
+python3 kezekshi/scripts/check_playbooks.py kezekshi/references
+python3 -m unittest discover -s kezekshi/scripts -p 'test_*.py'
+```
+
+Тексеру жеке деректі (почта, телефон, ЖСН), транзакциясыз өзгертетін SQL-ды және толық
+емес кілтпен кэш тазалауды өткізбейді.
+
+VM-де және телефоннан жұмыс істеу дизайны: [docs/2026-11-25-kezekshi-vm-design.md](docs/2026-11-25-kezekshi-vm-design.md),
+орнату қадамдары: [docs/vm-deploy.md](docs/vm-deploy.md).
 Қадам ережесін өзгерту → `kezekshi/steps/*.md`. Өзгерістерді MR арқылы.

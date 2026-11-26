@@ -1,0 +1,8 @@
+# Общее для раздела streak-rating
+
+Общие сведения о механике серии, собранные из разборов в материале (используются во всех случаях ниже):
+
+- Таблицы: `student_streaks` (`current_streak`, `longest_streak`, `total_active_days`, `streak_zero_reason` — например `AFTER_LOSS`, `last_closed_date`, `version`), `student_streak_days` (`date`, `status` CLOSED/MISSED, `day_closed_by` — например `ENT`, `break_waived`, `goal_level`, `goal_required`, `goal_completed`, `goal_overdue_required`, `goal_overdue_completed`, `goal_items`), `student_streak_waivers` (`waived_by` NOT NULL, `waived_from`, `waived_to`, `waive_reason` — `PLATFORM_ERROR` / `VALID_EXCUSE`, `waive_comment`, `streak_restored_to`, `waived_at`), `streak_rules`.
+- Норма дня (`DailyGoalCalculator`, `OpenLessonsQuota`, `DailyGoalLevel`): если есть уроки с дедлайном сегодня, нужно закрыть их все; если нет, норма равна 30 % открытых уроков, и не меньше половины из них должны быть просроченными. В расчёт идут типы `LECTURE`, `QUIZ`, `TASK`, `INTERACTIVE`, `QUIZ_GAME`. Выполненным урок считается по `progresses.finish_time` (`ProgressRepository.findCompletedBetween`, `completedLessonsOn`). Сдача пробного ҰБТ закрывает день отдельной веткой (`day_closed_by = ENT`). Про воскресенье в материале есть два описания: «не более 30 % долга, минимум 4 урока» и «воскресный отдых, засчитан». Какое из них верное, не подтверждено.
+- Восстановление (прощение) делает куратор кнопкой «Қалпына келтіру» во вкладке «Стрик»: только последний обрыв, в окне 14 дней, если он ещё не прощён (`StreakWaiveBreakAppService`, причина недоступности — `canWaiveReason`). Прощённые дни остаются MISSED с `break_waived = true` и серию не увеличивают.
+- Ночное закрытие дня по материалу происходило около 00:26–00:37 по Алматы.
