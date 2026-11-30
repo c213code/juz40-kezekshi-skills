@@ -118,7 +118,7 @@ def _write_sql_problems(raw: str, strip_literals: bool) -> list:
     return problems
 
 
-V2_KEYS = ("id", "format", "section", "title", "seen", "signs", "inputs", "queries", "fills", "code", "verified")
+V2_KEYS = ("id", "format", "section", "title", "seen", "signs", "inputs", "queries", "fills", "code", "logs", "verified")
 V2_SECTIONS = ("## Проверка", "## Исходы", "## Ответы", "## Правка", "## Почему")
 MAX_CHAT_CHARS = 250
 MAX_CHAT_SENTENCES = 2
@@ -162,6 +162,12 @@ def check_v2(name: str, text: str, queries=None) -> list:
     for key in ("signs", "inputs", "queries", "fills", "code"):
         if key in meta and not isinstance(meta[key], list):
             violations.append(f"{name}:1: {key} должен быть списком в JSON: [\"…\"]")
+    logs = meta.get("logs")
+    if "logs" in meta:
+        if not isinstance(logs, list) or not logs:
+            violations.append(f"{name}:1: logs — непустой список поисков logs.py или [\"нет: <почему логи не помогут>\"]")
+        elif not (len(logs) == 1 and str(logs[0]).startswith("нет:")) and not all(str(x).startswith("--") for x in logs):
+            violations.append(f"{name}:1: logs: каждая строка — аргументы logs.py, начинается с «--» (или одна строка «нет: …»)")
     if isinstance(meta.get("signs"), list) and not meta["signs"]:
         violations.append(f"{name}:1: signs пуст: без признаков плейбук не найти")
     if "verified" in meta and not (isinstance(meta["verified"], dict) and meta["verified"].get("date")):

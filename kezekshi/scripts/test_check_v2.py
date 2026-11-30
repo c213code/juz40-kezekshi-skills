@@ -21,6 +21,7 @@ inputs: ["email"]
 queries: ["student-by-contact"]
 fills: ["ай"]
 code: ["juz40:src/A.java"]
+logs: ["--user <почта> --at <время> --minutes 30 --errors"]
 verified: {"date": "2026-11-30", "juz40": "abc1234"}
 ---
 # Опрос продления не показывается
@@ -96,6 +97,14 @@ class CheckV2Test(unittest.TestCase):
     def test_otherwise_with_punctuation_and_case_is_accepted(self):
         for word in ("Иначе", "иначе.", "«иначе»"):
             self.assertEqual(check_v2("8-09.md", V2.replace("| 2 | иначе |", f"| 2 | {word} |"), QUERIES), [], word)
+
+    def test_logs_key_required_and_must_be_logs_py_arguments(self):
+        no_logs = V2.replace('logs: ["--user <почта> --at <время> --minutes 30 --errors"]\n', "")
+        self.assertTrue(any("logs" in v for v in check_v2("8-09.md", no_logs, QUERIES)))
+        bad = V2.replace('"--user <почта> --at <время> --minutes 30 --errors"', '"посмотри логи"')
+        self.assertTrue(any("logs" in v for v in check_v2("8-09.md", bad, QUERIES)))
+        none = V2.replace('["--user <почта> --at <время> --minutes 30 --errors"]', '[]')
+        self.assertTrue(any("logs" in v for v in check_v2("8-09.md", none, QUERIES)))
 
     def test_two_line_tebe_flagged(self):
         bad = V2.replace("Тебе: ничего, отправь ответ.", "Тебе: ничего,\nотправь ответ.")
