@@ -13,6 +13,8 @@
 
 ## Орнату
 
+Қысқа нұсқаулық (орысша): [INSTALL.md](INSTALL.md), скрипт: `bash install.sh`.
+
 ```bash
 git clone <осы репо>
 ln -s "$(pwd)/kezekshi-skills/kezekshi" ~/.claude/skills/kezekshi
