@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 .DS_Store
 .env
+
+# сырые ответы прогонов: в них личные данные учеников
+eval/results/runs/

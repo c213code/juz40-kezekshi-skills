@@ -156,7 +156,7 @@ def read_front_matter(text: str) -> dict:
         key, sep, value = line.partition(":")
         if sep:
             value = value.strip()
-            if value.startswith('"'):
+            if value[:1] in ('"', "[", "{"):
                 try:
                     value = json.loads(value)
                 except ValueError:
@@ -188,6 +188,7 @@ def write_index(out: Path) -> None:
         "# Оглавление плейбуков\n\n"
         "Файл плейбука: `<раздел>/<id>.md`. Ловушки раздела: `<раздел>/_pitfalls.md`.\n"
         "Строится скриптом `scripts/build_playbooks.py --index-only`, руками не править.\n"
+        "Пометка «v2»: плейбук с таблицей исходов и готовыми ответами, по нему идти строго.\n"
     ]
     names = list(SECTIONS.values())
     extra = sorted(p.name for p in out.iterdir() if p.is_dir() and p.name not in names)
@@ -202,8 +203,12 @@ def write_index(out: Path) -> None:
             text = path.read_text(encoding="utf-8")
             meta = read_front_matter(text)
             seen = int(meta["seen"]) if str(meta.get("seen", "")).isdigit() else 1
-            signs = " / ".join(first_signs(text)).replace("|", "\\|")
+            signs_list = meta.get("signs") if isinstance(meta.get("signs"), list) else first_signs(text)
+            signs = " / ".join(signs_list[:3]).replace("|", "\\|")
             title = str(meta.get("title", path.stem)).replace("|", "\\|")
+            if str(meta.get("format")) == "2":
+                title += " · v2"
+
             rows.append((-seen, path.stem, f"| {path.stem} | {title} | {seen} | {signs} |\n"))
         if rows:
             parts.append(f"\n## {section}\n\n{_INDEX_HEAD}" + "".join(r[2] for r in sorted(rows)))

@@ -11,6 +11,7 @@
 Чего проверка НЕ видит: имена людей, логины, пароли и идентификаторы,
 записанные словами. Это остаётся на том, кто добавляет плейбук.
 """
+import os
 import re
 import sys
 from pathlib import Path
@@ -117,7 +118,190 @@ def _write_sql_problems(raw: str, strip_literals: bool) -> list:
     return problems
 
 
-def check_text(name: str, text: str) -> list:
+V2_KEYS = ("id", "format", "section", "title", "seen", "signs", "inputs", "queries", "fills", "code", "verified")
+V2_SECTIONS = ("## Проверка", "## Исходы", "## Ответы", "## Правка", "## Почему")
+MAX_CHAT_CHARS = 250
+MAX_CHAT_SENTENCES = 2
+MAX_TEBE_CHARS = 120
+NO_CHAT_REPLY = "не нужен"
+# Приветствие и «мы проверили» не несут смысла; дежурный добавит приветствие сам, если нужно.
+CHAT_FILLER = ("қайырлы", "сәлеметсіз", "тексердік", "тексеріп көрдік", "мы проверили")
+PROD_BRANCH = {"juz40": "origin/master", "juz40-front": "origin/main"}
+
+_OUTCOME_ROW = re.compile(r"^\|\s*(\d+)\s*\|\s*([^|]*?)\s*\|")
+_ANSWER_HEAD = re.compile(r"^###\s+(\d+)\s*$")
+_FILL = re.compile(r"<([^<>]+)>")
+_SENTENCE_END = re.compile(r"[.!?…;]+(?=\s|$|[А-ЯӘҒҚҢӨҰҮІA-Z])")
+
+
+def is_v2(text: str) -> bool:
+    return str(read_front_matter(text).get("format")) == "2"
+
+
+def _section(lines, title):
+    """Строки раздела «## …» до следующего «## »."""
+    try:
+        start = next(i for i, line in enumerate(lines) if line.strip() == title)
+    except StopIteration:
+        return []
+    out = []
+    for line in lines[start + 1:]:
+        if line.startswith("## "):
+            break
+        out.append(line)
+    return out
+
+
+def check_v2(name: str, text: str, queries=None) -> list:
+    """Схема плейбука v2: шапка, разделы, исходы, ответы, подстановки, запросы."""
+    violations = []
+    meta = read_front_matter(text)
+    for key in V2_KEYS:
+        if key not in meta:
+            violations.append(f"{name}:1: в шапке v2 нет ключа {key}")
+    for key in ("signs", "inputs", "queries", "fills", "code"):
+        if key in meta and not isinstance(meta[key], list):
+            violations.append(f"{name}:1: {key} должен быть списком в JSON: [\"…\"]")
+    if isinstance(meta.get("signs"), list) and not meta["signs"]:
+        violations.append(f"{name}:1: signs пуст: без признаков плейбук не найти")
+    if "verified" in meta and not (isinstance(meta["verified"], dict) and meta["verified"].get("date")):
+        violations.append(f"{name}:1: verified должен быть объектом с date и коммитами репозиториев")
+    if meta.get("id") and meta["id"] != Path(name).stem:
+        violations.append(f"{name}:1: id в шапке ({meta['id']}) не совпадает с именем файла")
+
+    lines = text.splitlines()
+    positions = []
+    for title in V2_SECTIONS:
+        found = [i for i, line in enumerate(lines) if line.strip() == title]
+        if not found:
+            violations.append(f"{name}:1: нет раздела «{title}»")
+        else:
+            positions.append(found[0])
+    if positions != sorted(positions):
+        violations.append(f"{name}:1: разделы не в порядке: " + ", ".join(V2_SECTIONS))
+
+    rows = [(int(m.group(1)), m.group(2)) for m in map(_OUTCOME_ROW.match, _section(lines, "## Исходы")) if m]
+    if not rows:
+        violations.append(f"{name}:1: в «Исходах» нет строк таблицы")
+    elif rows[-1][1].lower().strip(" .«»\"`*") != "иначе":
+        violations.append(f"{name}:1: последняя строка исходов должна быть «иначе»: без неё шаблон подгоняют под чужие данные")
+
+    numbers = [number for number, _ in rows]
+    if numbers and numbers != list(range(1, len(numbers) + 1)):
+        violations.append(f"{name}:1: номера исходов должны идти 1, 2, 3… без повторов и пропусков")
+
+    answers, current = {}, None
+    for line in _section(lines, "## Ответы"):
+        head = _ANSWER_HEAD.match(line.strip())
+        if head:
+            current = int(head.group(1))
+            answers[current] = []
+        elif current is not None:
+            answers[current].append(line)
+    fills = set(meta.get("fills") or []) if isinstance(meta.get("fills"), list) else set()
+    for number, _condition in rows[:-1]:
+        body = answers.get(number)
+        if body is None:
+            violations.append(f"{name}:1: исход {number}: нет ответа «### {number}» в разделе «Ответы»")
+            continue
+        chat_at = [i for i, l in enumerate(body) if l.startswith("Ответ в чат:")]
+        chat = [body[i] for i in chat_at]
+        tebe = [i for i, l in enumerate(body) if l.startswith("Тебе:")]
+        if not chat:
+            violations.append(f"{name}:1: исход {number}: нет строки «Ответ в чат:»")
+        else:
+            if len(chat) > 1:
+                violations.append(f"{name}:1: исход {number}: строка «Ответ в чат:» встречается {len(chat)} раза")
+            nxt = chat_at[0] + 1
+            if nxt < len(body) and body[nxt].strip() and not body[nxt].startswith("Тебе:"):
+                violations.append(f"{name}:1: исход {number}: ответ в чат должен быть одной строкой")
+            reply = chat[0].split(":", 1)[1].strip().strip("«»\"").strip()
+            if not reply:
+                violations.append(f"{name}:1: исход {number}: ответ в чат пуст; если он не нужен, напиши «{NO_CHAT_REPLY}»")
+            elif reply != NO_CHAT_REPLY:
+                sentences = [s for s in _SENTENCE_END.split(reply) if s.strip()]
+                if len(sentences) > MAX_CHAT_SENTENCES:
+                    violations.append(f"{name}:1: исход {number}: ответ в чат длиннее {MAX_CHAT_SENTENCES} предложений")
+                water = [w for w in CHAT_FILLER if w in reply.lower()]
+                if water:
+                    violations.append(f"{name}:1: исход {number}: вода в ответе в чат: {', '.join(water)}")
+                if len(reply) > MAX_CHAT_CHARS:
+                    violations.append(f"{name}:1: исход {number}: ответ в чат длиннее {MAX_CHAT_CHARS} символов ({len(reply)})")
+        if not tebe:
+            violations.append(f"{name}:1: исход {number}: нет строки «Тебе:»")
+        else:
+            i = tebe[0]
+            if len(body[i]) - len("Тебе:") > MAX_TEBE_CHARS:
+                violations.append(f"{name}:1: исход {number}: «Тебе» длиннее {MAX_TEBE_CHARS} символов")
+            if any(l.strip() and not l.startswith("Ответ в чат:") for l in body[i + 1:]):
+                violations.append(f"{name}:1: исход {number}: «Тебе» должно быть одной строкой, после него в блоке ничего")
+        for line in chat + [body[i] for i in tebe]:
+            for fill in _FILL.findall(line):
+                if fill not in fills:
+                    violations.append(f"{name}:1: исход {number}: подстановка <{fill}> не объявлена в fills")
+    if queries is not None and isinstance(meta.get("queries"), list):
+        for query in meta["queries"]:
+            if query not in queries:
+                violations.append(f"{name}:1: запроса {query} нет в references/queries")
+    return violations
+
+
+def check_query(name: str, text: str) -> list:
+    """Общий запрос: шапка -- id / -- params, один оператор, только чтение."""
+    violations = []
+    head = {}
+    for line in text.splitlines():
+        m = re.match(r"^--\s*(\w+):\s*(.*)$", line)
+        if m:
+            head.setdefault(m.group(1), m.group(2).strip())
+    if head.get("id") != Path(name).stem:
+        violations.append(f"queries/{name}:1: «-- id:» должен совпадать с именем файла")
+    if "params" not in head:
+        violations.append(f"queries/{name}:1: нет строки «-- params:»")
+    code = _SQL_LITERAL.sub("''", _SQL_COMMENT.sub("", text))
+    statements = [s for s in code.split(";") if s.strip()]
+    if len(statements) != 1:
+        violations.append(f"queries/{name}:1: в файле должен быть ровно один запрос")
+    if statements and not re.match(r"\s*(select|with)\b", statements[0], re.IGNORECASE):
+        violations.append(f"queries/{name}:1: запрос должен начинаться с SELECT или WITH")
+    if _WRITE_SQL.search(code):
+        violations.append(f"queries/{name}:1: запрос пишет в базу, а должен только читать")
+    return violations
+
+
+def stale(root: Path, repos: Path) -> list:
+    """Плейбуки v2, чей код изменился на прод-ветке после проверки."""
+    import subprocess
+    found = []
+    for path in sorted((Path(root) / "playbooks").glob("*/*.md")):
+        text = path.read_text(encoding="utf-8")
+        if not is_v2(text):
+            continue
+        meta = read_front_matter(text)
+        verified = meta.get("verified") if isinstance(meta.get("verified"), dict) else {}
+        for ref in meta.get("code") or []:
+            repo, _, file = str(ref).partition(":")
+            commit = verified.get(repo)
+            if not commit:
+                found.append(f"{path.stem}: нет коммита проверки для {repo}")
+                continue
+            folder = Path(repos) / repo
+            if not (folder / ".git").exists():
+                found.append(f"{path.stem}: нет копии {repo} в {repos}")
+                continue
+            branch = PROD_BRANCH.get(repo, "origin/HEAD")
+            result = subprocess.run(
+                ["git", "-C", str(folder), "log", "--format=%h %ad", "--date=short", f"{commit}..{branch}", "--", file],
+                capture_output=True, text=True)
+            if result.returncode != 0:
+                found.append(f"{path.stem}: не удалось сравнить {repo} {commit}..{branch}")
+            elif result.stdout.strip():
+                last = result.stdout.splitlines()[0]
+                found.append(f"{path.stem}: {file} менялся после проверки (последний коммит {last}) — перепроверить")
+    return found
+
+
+def check_text(name: str, text: str, queries=None) -> list:
     violations = []
     lines = text.splitlines()
 
@@ -161,6 +345,8 @@ def check_text(name: str, text: str) -> list:
 
     if _is_auxiliary(name):
         return violations
+    if is_v2(text):
+        return violations + check_v2(name, text, queries)
 
     meta = read_front_matter(text)
     for key in FRONT_MATTER_KEYS:
@@ -180,11 +366,15 @@ def check_tree(root: Path) -> list:
     root = Path(root)
     violations = []
     playbooks = root / "playbooks"
+    queries = set()
+    for path in sorted((root / "queries").glob("*.sql")) if (root / "queries").is_dir() else []:
+        queries.add(path.stem)
+        violations.extend(check_query(path.name, path.read_text(encoding="utf-8")))
 
     for path in sorted(root.rglob("*.md")):
         relative = path.relative_to(root).as_posix()
         text = path.read_text(encoding="utf-8")
-        violations.extend(check_text(relative, text))
+        violations.extend(check_text(relative, text, queries))
         if path.parent.parent == playbooks and not _is_auxiliary(path.name):
             section = read_front_matter(text).get("section")
             if section and section != path.parent.name:
@@ -210,10 +400,17 @@ def check_tree(root: Path) -> list:
 
 
 def main(argv) -> int:
-    root = Path(argv[1]) if len(argv) > 1 else Path(__file__).parent.parent / "references"
+    args = [a for a in argv[1:] if a != "--stale"]
+    root = Path(args[0]) if args else Path(__file__).parent.parent / "references"
     violations = check_tree(root)
     for line in violations:
         print(line)
+    if "--stale" in argv:
+        repos = Path(os.environ.get("KEZEKSHI_REPOS") or Path(__file__).resolve().parents[3])
+        warnings = stale(root, repos)
+        for line in warnings:
+            print(f"проверить: {line}")
+        print(f"{len(warnings)} плейбуков проверить" if warnings else "устаревших плейбуков нет")
     print(f"{len(violations)} нарушений" if violations else "нарушений нет")
     return 1 if violations else 0
 
