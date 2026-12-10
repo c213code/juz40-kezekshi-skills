@@ -71,7 +71,7 @@ outcomes:
     duty: "связка есть, живой группы потока нет (3-11): POST /v1/manager/commerce/enroll/transfer (studentId, streamId, fromGroupId = null, toGroupId) (ADMIN, HEAD_TEACHER); группу — groups-stream-groups, при пакете проверь все предметы; QAZTEST и бонусные потоки — 3-12; потом all-info/cache/clear; ответ после"
     risk: data
   - when: "first(vis).problem == '3_window_mismatch'"
-    answer: "«{vis.stream}» бойынша {vis.mismatch_windows} ай сабаққа ашық, бірақ кабинет оны төленбеген деп көрсетіп тұр (ағым ауыстыру не ескі доплата). Әзірлеушілер тексеріп, хабарлаймыз."
+    answer: "«{vis.stream}» бойынша {vis.mismatch_windows} айдың төлемі сабаққа есептелген, бірақ кабинет оларды төленбеген деп санайды. Әзірлеушілерге бердік, тексеріп хабарлаймыз."
     duty: "окно оплачено для доступа (v_paid_windows), но не для кабинета: отметка на платеже замены (LEGACY_MANUAL, 2-03 — перепривязка sgmp к оригинальному платежу до закрытия окна), на доплате V1 (2-17 исход 3 — задача разработчику) или на платеже без student_id ученика; смотри payments-stream-windows (paid_cabinet / paid_view); деньги не трогай без менеджера"
     risk: money
   - when: "first(vis).problem == '4_future_month'"
