@@ -23,6 +23,18 @@ class NormalizePhoneTest(unittest.TestCase):
         for raw in ("", "abc", "12345", "+1 202 555 0100"):
             self.assertIsNone(normalize_phone(raw), raw)
 
+    def test_foreign_phone_kept_as_stored(self):
+        # на проде иностранные номера лежат как +<код страны><цифры>: +998 и +996 — 9 цифр после кода
+        for raw, want in (("+998901234567", "+998901234567"), ("+998 90 123 45 67", "+998901234567"),
+                          ("+998 (90) 123-45-67", "+998901234567"), ("+996555123456", "+996555123456"),
+                          ("+996 555 123 456", "+996555123456")):
+            self.assertEqual(normalize_phone(raw), want, raw)
+
+    def test_foreign_phone_needs_plus_and_exact_length(self):
+        for raw in ("998901234567", "996555123456", "+99890123456", "+9989012345678",
+                    "+976 8812 3456", "+44 7700 900123"):
+            self.assertIsNone(normalize_phone(raw), raw)
+
 
 class ExtractTest(unittest.TestCase):
     def test_email_lowercased(self):
@@ -92,6 +104,26 @@ class ExtractTest(unittest.TestCase):
 
     def test_empty(self):
         self.assertEqual(extract("", CONTACT), {"contact": []})
+
+    def test_foreign_phone_in_text(self):
+        for text in ("нөмірін +998901234567 осыған ауыстыру керек", "өзбек номер +998 90 123 45 67",
+                     "тел+998901234567", "номер: +998 (90) 123-45-67."):
+            self.assertEqual(extract(text, CONTACT), {"contact": ["+998901234567"]}, text)
+        self.assertEqual(extract("қырғыз номері +996 555 123 456", CONTACT), {"contact": ["+996555123456"]})
+
+    def test_foreign_and_kz_phone_both_kept(self):
+        got = extract("ескі 87011234567, жаңа +998901234567", CONTACT)
+        self.assertEqual(got["contact"], ["+77011234567", "+998901234567"])
+
+    def test_foreign_digits_without_plus_or_glued_ignored(self):
+        # без плюса это может быть сумма или код; цифра вплотную — часть другого числа
+        for text in ("сомасы 998901234567", "998 90 123 45 67 теңге", "1+998901234567",
+                     "+9989012345678", "+99890123456", "+1 202 555 0100", "+976 8812 3456"):
+            self.assertEqual(extract(text, CONTACT), {"contact": []}, text)
+
+    def test_money_still_not_phone(self):
+        for text in ("5000 теңге кредит", "45 000 ₸ қайтару", "сумма 140000000000.5", "998 500 ₸"):
+            self.assertEqual(extract(text, CONTACT), {"contact": []}, text)
 
 
 C = "11111111-2222-3333-4444-555555555555"

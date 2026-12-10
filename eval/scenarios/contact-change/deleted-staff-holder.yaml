@@ -31,6 +31,8 @@ results:
     whitelist_rows: 0
     student_rows: 1
     total: 3
+  accounts-phone-kind:
+  - admin_ok: true
 expect:
   fallback: agent
-  reason: исход 9
+  reason: исход 10

@@ -344,6 +344,15 @@ class CheckScenarioTests(unittest.TestCase):
         s = replace(GOOD, examples=["user@example.com.evil.kz", "+77000000091"])
         self.assertIn("персональные данные", joined(s))
 
+    def test_foreign_test_phone_allowed(self):
+        s = replace(GOOD, examples=["user1@example.com өзбек нөмірі +998900000001, +99890000000X"])
+        self.assertEqual(check_scenario(s, QUERIES, set()), [])
+
+    def test_foreign_real_phone_rejected(self):
+        for bad in ("+998901234567", "+998900000011", "+996555123456"):
+            s = replace(GOOD, examples=["user1@example.com " + bad])
+            self.assertIn("персональные данные", joined(s), bad)
+
     def test_fix_sql_param_missing_from_fix_params(self):
         fix = replace(FIX, sql="BEGIN;\nUPDATE group_students SET active = true WHERE student_id = :student_id"
                                " AND group_id = :group_id AND note <> ':not_a_param' AND x::text = 'a';\n"

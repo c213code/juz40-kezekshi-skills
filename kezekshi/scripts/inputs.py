@@ -1,4 +1,4 @@
-"""Входные данные из текста обращения: email, телефон, uuid, lesson (id урока из ссылки).
+"""Входные данные из текста обращения: email, телефон (казахстанский, +998, +996), uuid, lesson (id урока).
 
 extract возвращает ВСЕ различные значения в порядке появления и никогда не
 выбирает одно: решение «0 — нужен контакт, >1 — неоднозначно» принимает раннер.
@@ -24,6 +24,15 @@ _PHONE = re.compile(
     r"(?<!\d)\+7[ \-]?\(?\d{3}\)?[ \-]?\d{3}[ \-]?\d{2}[ \-]?\d{2}(?!\d)"
     r"|(?<![\d+])[87][ \-]?\(?\d{3}\)?[ \-]?\d{3}[ \-]?\d{2}[ \-]?\d{2}(?!\d)"
     r"|(?<![\d+])7\d{9}(?!\d)")
+# Иностранный номер — только с «+» и только соседние коды: +998 Узбекистан (на проде в users.phone_number
+# 11.12.2026 их 32, остальные иностранные коды — по 1–2 номера) и +996 Кыргызстан; код и 9 цифр,
+# разделители как у казахстанского. Другие коды не распознаются — разбор дежурным.
+# Без «+» 12 цифр могут быть суммой или кодом, поэтому не номер. Хранится как +<цифры> (PhoneUtil
+# .formatKzPhoneOrKeep оставляет не-казахстанский номер как есть).
+_FOREIGN_CODES = ("998", "996")
+_FOREIGN_PHONE = re.compile(
+    r"(?<![\d+])\+[ ]?(?:" + "|".join(_FOREIGN_CODES) + r")[ \-]?\(?\d{2,3}\)?[ \-]?\d{3}[ \-]?\d{2,3}"
+    r"(?:[ \-]?\d{2})?(?!\d)")
 
 _KINDS = {
     "email": ("email",),
@@ -35,10 +44,12 @@ _KINDS = {
 
 
 def normalize_phone(raw: str) -> str | None:
-    """Казахстанский номер -> +7XXXXXXXXXX; иное (в т.ч. 12-значный ИИН) -> None."""
+    """Казахстанский номер -> +7XXXXXXXXXX; +998/+996 и 9 цифр -> +<цифры>; иное (в т.ч. ИИН) -> None."""
     if not re.fullmatch(r"\+?[\d\s\-()]+", raw.strip()):
         return None
     digits = re.sub(r"\D", "", raw)
+    if raw.strip().startswith("+") and digits[:3] in _FOREIGN_CODES:
+        return "+" + digits if len(digits) == 12 else None
     if len(digits) == 11 and digits[0] in "78":
         return "+7" + digits[1:]
     if len(digits) == 10 and digits[0] == "7":
@@ -47,7 +58,7 @@ def normalize_phone(raw: str) -> str | None:
 
 
 def _scan(text: str) -> list[tuple[int, str, str]]:
-    """Находки (позиция, тип, значение); email и uuid вырезаются до поиска телефонов."""
+    """Находки (позиция, тип, значение); email, uuid и иностранные номера вырезаются до казахстанских."""
     found = []
     # uuid из ссылок: урок берём только из пути «курс/урок» своей ссылки, остальные ссылки
     # (shorturl, банк вопросов, параметры запроса, чужие сайты) для типа lesson не считаются.
@@ -64,6 +75,11 @@ def _scan(text: str) -> list[tuple[int, str, str]]:
             found.append((m.start(), kind, value))
             if kind == "uuid" and not any(a <= m.start() < b for a, b in url_spans):
                 found.append((m.start(), "lesson", value))
+            text = text[:m.start()] + " " * len(m.group(0)) + text[m.end():]
+    for m in _FOREIGN_PHONE.finditer(text):
+        phone = normalize_phone(m.group(0))
+        if phone:
+            found.append((m.start(), "phone", phone))
             text = text[:m.start()] + " " * len(m.group(0)) + text[m.end():]
     for m in _PHONE.finditer(text):
         phone = normalize_phone(m.group(0))

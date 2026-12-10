@@ -21,6 +21,9 @@ steps:
   - query: accounts-phone-holders
     as: holders
     params: {digits: input.new_phone}
+  - query: accounts-phone-kind
+    as: num
+    params: {digits: input.new_phone}
   - query: accounts-phone-dup-precheck
     as: plan
     params: {student_id: student.id, dup_id: holders.id, dup_phone: holders.phone_number}
@@ -34,13 +37,17 @@ outcomes:
   - when: "'PARENT' in first(student).roles"
     answer: "Бұл пошта ата-ананың аккаунтына тіркелген. Оқушы мен ата-ананың деректерін орындарымен ауыстыру керек пе, әлде ата-ананың нөмірін ғана ма?"
     duty: "аккаунт с ролью PARENT; обмен контактами ученика и родителя — только вручную (уникальные логин и номер), не кнопкой"
-  - when: "rows(holders) == 0"
+  - when: "rows(holders) == 0 and first(num).admin_ok == True"
     answer: "Оқушының нөмірі {input.new_phone} болып ауыстырылды."
     duty: "номер свободен: смени в админке, профиль ученика (POST /v1/admin/users/{student.id}/change) — копии и кеш профиля обновятся сами; ответ после смены"
     risk: data
+  - when: "rows(holders) == 0"
+    answer: "Оқушының нөмірі {input.new_phone} болып ауыстырылды, кіру бұрынғыдай пошта арқылы. Шетелдік нөмірге SMS келмеуі мүмкін, WhatsApp хабарламалары үшін оқушы келісімін қайта берсін."
+    duty: "номер свободен, но не казахстанский (иностранный или +7 без казахстанского кода оператора): админка его не примет (@ValidKzPhone), смена только SQL по 4-01, исход 7 — users.phone_number как {input.new_phone} и копии (accounts-contact-copies), затем сброс userProfileCache::{student.id}; ответ после смены"
+    risk: data
   - when: "first(holders).id == first(student).id"
     fallback: agent
-    duty: "номер {input.new_phone} уже у этого ученика: либо уже сменили, либо в тексте старый номер, а новый иностранный (не распознаётся) — тогда SQL по 4-01, исход 7"
+    duty: "номер {input.new_phone} уже у этого ученика: либо уже сменили, либо в тексте старый номер, а новый иностранный с кодом, который сценарий не распознаёт (распознаёт +7, +998, +996), — тогда SQL по 4-01, исход 7"
   - when: "'PARENT' in first(holders).roles and first(holders).deleted == False"
     answer: "Бұл нөмір ата-ананың аккаунтына тіркелген, бір нөмір екі аккаунтта бола алмайды. Оқушының өз нөмірін жіберіңіз."
     duty: "номер у родителя ({holders.username}): не забирать; если ученик и родитель перепутаны местами — обмен вручную"
@@ -84,5 +91,5 @@ outcomes:
 examples:
   - "a@example.com нөмерін +77000000001 осыған ауыстыру керек, менен ауыспай тұр"
   - "b@example.com оқушы мен ата-ананың номері ауысып кеткен, рөлдерін ауыстырып беріңіз"
-  - "c@example.com осы оқушы номерін өзбекстандық номерге ауыстыру керек"
-verified: {date: "2026-12-10", juz40: "e126883778", juz40-front: "9b1c09478c"}
+  - "c@example.com осы оқушы номерін өзбекстандық +998900000001 номеріне ауыстыру керек"
+verified: {date: "2026-12-11", juz40: "4c0fc6803a", juz40-front: "9b1c09478c"}

@@ -2,5 +2,7 @@ text: a@example.com нөмірін +77000000002 осыған ауыстыру к
 results:
   student-by-contact: []
   accounts-phone-holders: []
+  accounts-phone-kind:
+  - admin_ok: true
 expect:
   outcome: 0

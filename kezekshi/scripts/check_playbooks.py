@@ -399,7 +399,7 @@ def stale(root: Path, repos: Path) -> list:
 
 
 def check_text(name: str, text: str, queries=None, masked_ok: bool = False) -> list:
-    """`masked_ok`: заглушки `@example.com` и `+7700000000X` разрешены (документация сценариев)."""
+    """`masked_ok`: заглушки `@example.com`, `+7700000000X` и `+99890000000X` разрешены (документация сценариев)."""
     violations = []
     lines = text.splitlines()
     personal = _scenario_personal_data if masked_ok else _personal_data
@@ -486,7 +486,7 @@ _SQL_PARAM = re.compile(r"(?<![:\w]):([A-Za-z_]\w*)")
 # поле с логином, почтой или телефоном аккаунта: в «Ответ в чат» нельзя (чужой контакт), только в duty
 _CONTACT_FIELD = re.compile(r"(?:^|_)(?:username|login|email|mail|phone|phone_number|account|contact|iin)$")
 _SAFE_EMAIL = re.compile(r"[\w.+-]+@example\.com(?![\w.-])")
-_SAFE_PHONE = re.compile(r"\+7700000000[\dX](?!\d)")
+_SAFE_PHONE = re.compile(r"\+(?:7700000000|99890000000)[\dX](?!\d)")  # +7700000000X и иностранный +99890000000X
 _SCENARIO_ROW = re.compile(r"^\| ([\w-]+) \| ")
 
 

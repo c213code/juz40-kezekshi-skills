@@ -1,4 +1,4 @@
-text: a@example.com нөмірін +77000000005 осыған ауыстыру керек, менен ауыспай тұр
+text: a@example.com нөмірін +77000000003 осыған ауыстыру керек, менен ауыспай тұр
 results:
   student-by-contact:
   - id: s1
@@ -13,10 +13,10 @@ results:
     parent_id: null
     created_at: '2026-09-01T10:00:00'
   accounts-phone-holders:
-  - id: c1
-    username: curator@example.com
-    phone_number: '+77000000005'
-    roles: '{CURATOR}'
+  - id: p1
+    username: parent@example.com
+    phone_number: '+77000000003'
+    roles: '{PARENT}'
     deleted: false
     is_soft_registration: false
     only_student: false
@@ -31,5 +31,7 @@ results:
     whitelist_rows: 0
     student_rows: 1
     total: 3
+  accounts-phone-kind:
+  - admin_ok: true
 expect:
   outcome: 6
