@@ -1,0 +1,29 @@
+text: +77000000001 осы оқушыға 20% жеңілдік енгізіп бере аласыздар ма, енгізілмей
+  тұр
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  discounts-student-state:
+  - own_count: 0
+    own_percent: null
+    own_subject: null
+    hang_count: 1
+    hang_id: d1
+    hang_username: '+77000000001'
+    hang_percent: 10
+    hang_subject: Барлық пәндер
+    hang_created_almaty: '2026-10-01T15:00:00'
+    foreign_count: 0
+    all_percents: 10, 15, 20, 30, 40, 50
+expect:
+  outcome: 6

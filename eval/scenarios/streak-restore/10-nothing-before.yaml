@@ -1,0 +1,52 @@
+text: a@example.com жұлдызшасын қалпына келтіріп бересіздер ме
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  streak-last-break:
+  - current_streak: 5
+    longest_streak: 5
+    streak_zero_reason: null
+    last_closed_date: '2026-12-09'
+    today: '2026-12-10'
+    today_closed: false
+    gap_from: '2026-12-03'
+    gap_to: '2026-12-04'
+    gap_days: 2
+    gap_waived_days: 0
+    gap_unwaived_days: 2
+    days_since_gap_end: 6
+    can_waive_reason: null
+    streak_before: 0
+    streak_after: 5
+    restore_to: 5
+    back_stop_date: '2026-12-02'
+    back_stop_status: null
+    waivers_total: 0
+  streak-restore-plan:
+  - gap_from: '2026-12-03'
+    gap_to: '2026-12-04'
+    unwaived_from: null
+    tail_ok: false
+    head_uncovered: 0
+    waived_by: null
+    streak_before: 0
+    restore_to: 5
+    cur_streak: 5
+    back_stop_date: '2026-12-02'
+    back_stop_recent: false
+    waiver_rows: 0
+    day_rows: 0
+    streak_rows: 0
+    total: 0
+expect:
+  outcome: 10

@@ -1,0 +1,53 @@
+text: a@example.com батырма шықпай тұр, жұлдызы өшіп қалған
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  streak-last-break:
+  - current_streak: 4
+    longest_streak: 12
+    streak_zero_reason: null
+    last_closed_date: '2026-12-09'
+    today: '2026-12-10'
+    today_closed: false
+    gap_from: '2026-12-02'
+    gap_to: '2026-12-05'
+    gap_days: 4
+    gap_waived_days: 3
+    gap_unwaived_days: 1
+    days_since_gap_end: 5
+    can_waive_reason: ALREADY_WAIVED
+    streak_before: 12
+    streak_after: 4
+    restore_to: 16
+    back_stop_date: '2026-11-19'
+    back_stop_status: null
+    waivers_total: 1
+  streak-restore-plan:
+  - gap_from: '2026-12-02'
+    gap_to: '2026-12-05'
+    unwaived_from: '2026-12-05'
+    tail_ok: true
+    head_uncovered: 1
+    waived_by: c1
+    streak_before: 12
+    restore_to: 16
+    cur_streak: 4
+    back_stop_date: '2026-11-19'
+    back_stop_recent: false
+    waiver_rows: 1
+    day_rows: 1
+    streak_rows: 1
+    total: 3
+expect:
+  fallback: agent
+  reason: 'исход 13'

@@ -1,0 +1,4 @@
+text: жұлдызшаны кураторлар қоса ала ма? нұсқаулығы бар ма?
+results: {}
+expect:
+  missing_contact: true

@@ -1,0 +1,5 @@
+text: a@example.com оқушының жұлдызшасын жағып бересіздер ме
+results:
+  student-by-contact: []
+expect:
+  outcome: 0
