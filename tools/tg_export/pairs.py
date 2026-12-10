@@ -6,11 +6,11 @@
       --since 2026-09-01 --out <файл.jsonl>
 
 Результат содержит чужие персональные данные, поэтому --out внутри
-репозитория запрещён (код возврата 2).
+этого или любого другого git-репозитория или worktree (есть `.git` выше по
+пути) запрещён (код возврата 2). git для проверки не нужен.
 """
 import argparse
 import json
-import subprocess
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -84,16 +84,20 @@ def extract_pairs(export: dict, owner_id: str, since: str) -> list[Pair]:
     return result
 
 
+def git_root_of(path: Path) -> Path | None:
+    """Ближайшая папка с `.git` (каталог репозитория или файл worktree) у path и выше.
+
+    Без вызова git: проверка не должна открываться, если git не установлен.
+    """
+    for p in (path, *path.parents):
+        if (p / ".git").exists():
+            return p
+    return None
+
+
 def repo_root() -> Path | None:
-    """Корень git-репозитория, в котором лежит этот скрипт."""
-    script_dir = Path(__file__).resolve().parent
-    try:
-        out = subprocess.run(
-            ["git", "-C", str(script_dir), "rev-parse", "--show-toplevel"],
-            capture_output=True, text=True, check=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return Path(out).resolve()
+    """Корень git-репозитория (или worktree), в котором лежит этот скрипт."""
+    return git_root_of(Path(__file__).resolve().parent)
 
 
 def is_inside(path: Path, root: Path) -> bool:
@@ -122,9 +126,10 @@ def main(argv=None) -> int:
 
     out = Path(args.out).expanduser().resolve()
     root = repo_root()
-    if root is not None and is_inside(out, root):
-        print(f"Отказ: --out внутри репозитория ({root}); в файле чужие "
-              "персональные данные. Укажите путь вне репозитория.",
+    inside = root if root is not None and is_inside(out, root) else git_root_of(out.parent)
+    if inside is not None:
+        print(f"Отказ: --out внутри git-репозитория ({inside}); в файле чужие "
+              "персональные данные. Укажите путь вне любого репозитория.",
               file=sys.stderr)
         return 2
 

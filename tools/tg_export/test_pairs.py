@@ -158,6 +158,40 @@ class CliTest(unittest.TestCase):
                              "--out", str(link / "x.jsonl"))
             self.assertEqual(r.returncode, 2)
 
+    def test_out_inside_other_repo_exit_2(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = self.write_export(d)
+            other = Path(d) / "other-repo"
+            (other / ".git").mkdir(parents=True)
+            out = other / "sub" / "pairs.jsonl"
+            r = self.run_cli(str(src), "--owner-id", "100", "--since", "2026-09-01", "--out", str(out))
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("репозитор", r.stderr)
+            self.assertFalse(out.exists())
+
+    def test_out_inside_worktree_exit_2(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = self.write_export(d)
+            wt = Path(d) / "worktree"
+            wt.mkdir()
+            (wt / ".git").write_text("gitdir: /somewhere/.git/worktrees/x\n", encoding="utf-8")
+            out = wt / "pairs.jsonl"
+            r = self.run_cli(str(src), "--owner-id", "100", "--since", "2026-09-01", "--out", str(out))
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertFalse(out.exists())
+
+    def test_out_inside_repo_without_git_binary_exit_2(self):
+        repo = SCRIPT.parent.parent.parent
+        with tempfile.TemporaryDirectory() as d:
+            src = self.write_export(d)
+            out = repo / "tools" / "tg_export" / "_should_not_exist_nogit.jsonl"
+            env = dict(os.environ, PATH=d)  # git не найти
+            r = subprocess.run([sys.executable, str(SCRIPT), str(src), "--owner-id", "100",
+                                "--since", "2026-09-01", "--out", str(out)],
+                               capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertFalse(out.exists())
+
     def test_out_outside_repo_writes_jsonl(self):
         with tempfile.TemporaryDirectory() as d:
             src = self.write_export(d)
