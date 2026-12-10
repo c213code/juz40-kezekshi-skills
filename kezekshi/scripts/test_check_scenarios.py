@@ -140,7 +140,7 @@ class CheckScenarioTests(unittest.TestCase):
                      "UPDATE group_students SET a = set_config('x', 'y', false) WHERE id = 1",
                      "UPDATE group_students SET a = (SELECT 1) WHERE EXECUTE = 1",
                      "UPDATE group_students SET a = dblink('x') WHERE id = 1"):
-            self.assertIn("запрещено", self.fix_text(f"BEGIN; {stmt}; COMMIT;"), stmt)
+            self.assertIn("запрещен", self.fix_text(f"BEGIN; {stmt}; COMMIT;"), stmt)
 
     def test_fix_tables_must_cover_targets(self):
         sql = "BEGIN; UPDATE users SET role = 'ADMIN' WHERE id = 1; COMMIT;"
@@ -162,6 +162,47 @@ class CheckScenarioTests(unittest.TestCase):
     def test_fix_delete_update_without_where(self):
         for stmt in ("DELETE FROM group_students", "UPDATE group_students SET a = 1"):
             self.assertIn("без WHERE", self.fix_text(f"BEGIN; {stmt}; COMMIT;"), stmt)
+
+    def test_fix_round2_probes_each_yield_violation(self):
+        upd = "UPDATE group_students SET a = 1 WHERE id = 1"
+        probes = {
+            "bare CR ends a comment": f"BEGIN;\n{upd}; -- x\rDROP TABLE users;\nCOMMIT;",
+            "CR inside literal": f"BEGIN; UPDATE group_students SET a = 'x\ry' WHERE id = 1; COMMIT;",
+            "dotless i in begin": f"begın; {upd}; COMMIT;",
+            "dotless i in commit": f"BEGIN; {upd}; commıt;",
+            "dblink_exec": "BEGIN; UPDATE group_students SET a = dblink_exec('x', 'DROP TABLE users') WHERE id = 1; COMMIT;",
+            "dblink_connect": "BEGIN; UPDATE group_students SET a = dblink_connect('x') WHERE id = 1; COMMIT;",
+            "setval": "BEGIN; UPDATE group_students SET a = setval('s', 1) WHERE id = 1; COMMIT;",
+            "lo_unlink": "BEGIN; UPDATE group_students SET a = lo_unlink(1) WHERE id = 1; COMMIT;",
+            "name and paren split by comment": "BEGIN; UPDATE group_students SET a = setval -- x\n('s', 1) WHERE id = 1; COMMIT;",
+            "RETURNING subquery WHERE": "BEGIN; DELETE FROM group_students RETURNING (SELECT 1 WHERE true); COMMIT;",
+            "FROM subquery WHERE": "BEGIN; UPDATE group_students SET a = 5 FROM (SELECT 1 WHERE true) s; COMMIT;",
+            "USING subquery WHERE": "BEGIN; DELETE FROM group_students USING (SELECT 1 WHERE true) s; COMMIT;",
+            "WHERE after RETURNING": "BEGIN; DELETE FROM group_students RETURNING id WHERE id = 1; COMMIT;",
+            "UPDATE ONLY": f"BEGIN; UPDATE ONLY group_students SET a = 1 WHERE id = 1; COMMIT;",
+            "DELETE FROM ONLY": "BEGIN; DELETE FROM ONLY group_students WHERE id = 1; COMMIT;",
+            "INSERT INTO ONLY": "BEGIN; INSERT INTO ONLY group_students (a) VALUES (1); COMMIT;",
+            "other schema": "BEGIN; UPDATE other.group_students SET a = 1 WHERE id = 1; COMMIT;",
+            "spaces around dot": "BEGIN; UPDATE public . group_students SET a = 1 WHERE id = 1; COMMIT;",
+            "non-ascii identifier": "BEGIN; UPDATE group_students SET а = 1 WHERE id = 1; COMMIT;",
+            "control char": "BEGIN; UPDATE group_students SET a = 1 WHERE id = 1\x0b; COMMIT;",
+            "data-modifying CTE in INSERT": "BEGIN; INSERT INTO group_students WITH d AS (DELETE FROM users RETURNING id) SELECT id FROM d; COMMIT;",
+            "unbalanced paren": "BEGIN; UPDATE group_students SET a = 1) WHERE id = 1; COMMIT;",
+        }
+        for label, sql in probes.items():
+            self.assertNotEqual(self.fix_text(sql), "", label)
+
+    def test_fix_round2_positive(self):
+        for sql in (
+            "BEGIN; UPDATE group_students SET a = coalesce(a, now()) WHERE id IN (1, 2) AND (b = 1 OR c = 2); COMMIT;",
+            "BEGIN; INSERT INTO group_students (a, b) VALUES (1, 'x'); COMMIT;",
+            "BEGIN; INSERT INTO public.group_students (a) VALUES (lower('X')); COMMIT;",
+            "BEGIN; UPDATE group_students SET note = 'Қазақ тілі, русский' WHERE id = 1; COMMIT;",
+            "BEGIN; UPDATE group_students g SET a = 1 FROM other o WHERE g.id = o.id; COMMIT;",
+            "BEGIN; DELETE FROM group_students WHERE id = 1 RETURNING id; COMMIT;",
+            "BEGIN;\n\tUPDATE group_students SET a = 1\n\tWHERE id IN (SELECT id FROM x WHERE y = 1);\nCOMMIT;",
+        ):
+            self.assertEqual(self.fix_text(sql), "", sql)
 
     def test_fix_write_outside_transaction(self):
         fix = replace(FIX, sql="UPDATE group_students SET active = true WHERE student_id = :student_id")

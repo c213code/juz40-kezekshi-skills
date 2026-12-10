@@ -377,11 +377,18 @@ FILL_FILTERS = {"date", "almaty"}
 _FILL_BRACES = re.compile(r"\{([^{}]*)\}")
 _FILL_BODY = re.compile(r"(\w+)\.(\w+)(?:\|(\w+))?")
 _PARAM_REF = re.compile(r"(\w+)\.(\w+)")
-_FIX_REJECT = re.compile(r"\$|/\*|\*/|\\|\"|(?<!\w)[eE]'")
+_FIX_REJECT = re.compile(r"\$|/\*|\*/|\\|\"|\r|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|(?<!\w)[eE]'")
 _FIX_STATEMENT = re.compile(
-    r"(?:update\s+(?:public\.)?([a-z_]\w*)\b|delete\s+from\s+(?:public\.)?([a-z_]\w*)\b"
-    r"|insert\s+into\s+(?:public\.)?([a-z_]\w*)\b)", re.IGNORECASE)
-_FIX_FORBIDDEN = re.compile(r"\b(execute|set_config|dblink)\b|\bpg_\w+\s*\(", re.IGNORECASE)
+    r"(?:update\s+(?:public\.)?([a-z_]\w*)\b(?!\s*\.)|delete\s+from\s+(?:public\.)?([a-z_]\w*)\b(?!\s*\.)"
+    r"|insert\s+into\s+(?:public\.)?([a-z_]\w*)\b(?!\s*\.))", re.IGNORECASE)
+_FIX_FORBIDDEN = re.compile(r"\bexecute\b", re.IGNORECASE)
+_FIX_NESTED_WRITE = re.compile(r"\b(with|insert|update|delete|merge|copy)\b", re.IGNORECASE)
+_FIX_CALL = re.compile(r"([A-Za-z_]\w*)\s*\(")
+_FIX_WORD_OR_PAREN = re.compile(r"\w+|[()]")
+FIX_FUNCTIONS = {"now", "coalesce", "lower", "upper", "trim", "nullif", "greatest", "least",
+                 "date_trunc", "gen_random_uuid", "cast"}
+FIX_KEYWORDS = {"in", "values", "exists", "any", "all", "and", "or", "not", "select", "from", "where",
+                "on", "as", "join", "using", "case", "when", "then", "else", "over"}
 # В сценариях разрешены обезличенные почты и телефоны; в плейбуках по-прежнему нельзя.
 _SAFE_EMAIL = re.compile(r"[\w.+-]+@example\.com(?![\w.-])")
 _SAFE_PHONE = re.compile(r"\+7700000000[\dX](?!\d)")
@@ -466,6 +473,8 @@ def _fix_statements(sql: str):
         elif c == ";":
             statements.append("".join(current).strip())
             current = []
+        elif ord(c) > 127:
+            return statements, "не-ASCII символ вне строки в кавычках"
         else:
             current.append(c)
         i += 1
@@ -473,10 +482,31 @@ def _fix_statements(sql: str):
     return [s for s in statements if s], None
 
 
+def _where_problems(statement: str) -> list:
+    """WHERE на верхнем уровне скобок, и до RETURNING, если он есть."""
+    depth, where, returning = 0, None, None
+    for pos, token in enumerate(_FIX_WORD_OR_PAREN.findall(statement)):
+        if token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+            if depth < 0:
+                return [f"fix.sql: лишняя закрывающая скобка: {statement[:40]!r}"]
+        elif depth == 0 and token.lower() == "where" and where is None:
+            where = pos
+        elif depth == 0 and token.lower() == "returning" and returning is None:
+            returning = pos
+    if depth != 0:
+        return [f"fix.sql: скобки не сходятся: {statement[:40]!r}"]
+    if where is None or (returning is not None and returning < where):
+        return [f"fix.sql: UPDATE или DELETE без WHERE на верхнем уровне (до RETURNING): {statement[:40]!r}"]
+    return []
+
+
 def _fix_sql_problems(sql: str, tables: list, write_tables: set) -> list:
     """Белый список для fix.sql: BEGIN; UPDATE/DELETE/INSERT по таблицам из fix.tables; COMMIT."""
     if _FIX_REJECT.search(sql):
-        return ["fix.sql: нельзя $, /* */, обратную косую, двойные кавычки и E-строки"]
+        return ["fix.sql: нельзя $, /* */, обратную косую, двойные кавычки, E-строки, \\r и управляющие символы"]
     statements, error = _fix_statements(sql)
     if error:
         return [f"fix.sql: {error}"]
@@ -492,14 +522,20 @@ def _fix_sql_problems(sql: str, tables: list, write_tables: set) -> list:
         if not m:
             problems.append(f"fix.sql: оператор не разрешён: {st[:40]!r} (можно UPDATE, DELETE FROM, INSERT INTO)")
             continue
-        targets.add(next(g for g in m.groups() if g).lower())
-        if not st.upper().startswith("INSERT") and not _WHERE.search(st):
-            problems.append(f"fix.sql: UPDATE или DELETE без WHERE: {st[:40]!r}")
+        target = next(g for g in m.groups() if g).lower()
+        if target == "only":
+            problems.append(f"fix.sql: оператор не разрешён: {st[:40]!r} (ONLY не допускается)")
+            continue
+        targets.add(target)
+        if _FIX_NESTED_WRITE.search(st[m.end():]):
+            problems.append(f"fix.sql: вложенная запись (WITH/INSERT/UPDATE/DELETE внутри оператора): {st[:40]!r}")
+        if not st.upper().startswith("INSERT"):
+            problems.extend(_where_problems(st))
         if _FIX_FORBIDDEN.search(st):
-            problems.append(f"fix.sql: запрещено EXECUTE, set_config, dblink и pg_*(): {st[:40]!r}")
-    for st in statements:
-        if _FIX_FORBIDDEN.search(st) and not _FIX_STATEMENT.match(st):
-            problems.append(f"fix.sql: запрещено EXECUTE, set_config, dblink и pg_*(): {st[:40]!r}")
+            problems.append(f"fix.sql: запрещено EXECUTE: {st[:40]!r}")
+        allowed = FIX_FUNCTIONS | FIX_KEYWORDS | ({target} if st.upper().startswith("INSERT") else set())
+        for name in sorted({n.lower() for n in _FIX_CALL.findall(st)} - allowed):
+            problems.append(f"fix.sql: запрещена функция {name}(), её нет в белом списке ({', '.join(sorted(FIX_FUNCTIONS))})")
     declared = {x.lower() for x in tables}
     if not declared:
         problems.append("fix.tables пуст: перечисли таблицы, которые меняет fix.sql")
