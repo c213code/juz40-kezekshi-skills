@@ -6,8 +6,9 @@ results:
     firstname: Оқушы
     lastname: Тест
     phone_number: '+77000000001'
-    roles: '{STUDENT}'
-    deleted: false
+    roles:
+    - STUDENT
+    deleted: true
     is_soft_registration: false
     parent_id: null
     created_at: '2026-09-01T10:00:00'

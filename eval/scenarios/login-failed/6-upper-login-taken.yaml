@@ -1,12 +1,13 @@
-text: a@example.com логин немесе пароль қате деп шығады
+text: +77000000001 логин немесе пароль қате деп шығады
 results:
   student-by-contact:
   - id: s1
-    username: a@example.com
+    username: A@example.com
     firstname: Оқушы
     lastname: Тест
     phone_number: '+77000000001'
-    roles: '{STUDENT}'
+    roles:
+    - STUDENT
     deleted: false
     is_soft_registration: false
     parent_id: null

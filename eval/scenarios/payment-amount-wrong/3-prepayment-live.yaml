@@ -6,7 +6,8 @@ results:
     firstname: Оқушы
     lastname: Тест
     phone_number: '+77000000001'
-    roles: '{STUDENT}'
+    roles:
+    - STUDENT
     deleted: false
     is_soft_registration: false
     parent_id: null
@@ -24,8 +25,8 @@ results:
     type: RENEWAL_PREPAYMENT
     amount: 5000
     remaining: 5000
-    created_almaty: '2026-11-20T12:00:00'
-    expires_almaty: '2026-12-05T23:59:59'
+    created_almaty: '2026-12-08T12:00:00'
+    expires_almaty: '2026-12-15T23:59:59'
     consumed_almaty: null
     status: LIVE
     consumed_by_payment_id: null

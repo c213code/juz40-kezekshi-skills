@@ -6,7 +6,8 @@ results:
     firstname: Оқушы
     lastname: Тест
     phone_number: '+77000000001'
-    roles: '{STUDENT}'
+    roles:
+    - STUDENT
     deleted: false
     is_soft_registration: false
     parent_id: null
@@ -16,7 +17,8 @@ results:
     firstname: Оқушы
     lastname: Тест
     phone_number: '+77000000001'
-    roles: '{STUDENT}'
+    roles:
+    - STUDENT
     deleted: false
     is_soft_registration: false
     parent_id: null
