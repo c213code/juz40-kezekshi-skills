@@ -176,6 +176,7 @@ def run(s: Scenario, text: str, execute: Executor) -> Result:
 EXIT_UNKNOWN = 2
 EXIT_NEED_QUERY = 3
 EXIT_FALLBACK = 4
+EXIT_REPEATED_QUERY = 5
 
 
 class _MissingResult(Exception):
@@ -184,11 +185,11 @@ class _MissingResult(Exception):
 
 def _format(s: Scenario, r: Result) -> str:
     """Ответ в формате скилла: «Ответ в чат» / «Тебе» / «Причина»."""
-    lines = ["**Ответ в чат**"]
     if r.fallback:
-        lines.append(f"Сценарий не покрывает этот случай: {r.reason}")
+        # не «Ответ в чат»: этот текст нельзя вставлять в чат
+        lines = ["**Сценарий не подошёл**", r.reason]
     else:
-        lines.append(r.answer or "")
+        lines = ["**Ответ в чат**", r.answer or ""]
     if r.outcome is None and not r.fallback:
         # нет контакта: просить автора, дежурному делать нечего
         lines.append("**Тебе:** жди логин от автора")
@@ -219,18 +220,42 @@ def main(argv: list[str] | None = None) -> int:
         print(f"сценарий не найден: {args.id}", file=sys.stderr)
         return EXIT_UNKNOWN
     s = load(matches[0])
-    text = Path(args.text).read_text(encoding="utf-8")
-    data = json.loads(Path(args.results).read_text(encoding="utf-8"))
+    try:
+        text = Path(args.text).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"не удалось прочитать --text {args.text}: {e}", file=sys.stderr)
+        return EXIT_UNKNOWN
+    try:
+        data = json.loads(Path(args.results).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        print(f"не удалось прочитать --results {args.results}: {e}", file=sys.stderr)
+        return EXIT_UNKNOWN
+    if not isinstance(data, dict):
+        print("results.json: верхний уровень должен быть объектом {id запроса: строки}", file=sys.stderr)
+        return EXIT_UNKNOWN
+    for q, rows in data.items():
+        if not isinstance(rows, list) or not all(isinstance(x, dict) for x in rows):
+            print(f"results.json: значение {q!r} должно быть списком объектов", file=sys.stderr)
+            return EXIT_UNKNOWN
 
     missing: list[tuple[str, dict]] = []
+    asked: dict[str, dict] = {}
+    repeated: list[str] = []
 
     def execute(query: str, params: dict[str, str]) -> list[dict]:
+        if query in asked and asked[query] != params:
+            repeated.append(query)
+            raise _MissingResult(query)
+        asked[query] = params
         if query not in data:
             missing.append((query, params))
             raise _MissingResult(query)
         return data[query]
 
     r = run(s, text, execute)
+    if repeated:
+        print(f"запрос {repeated[0]} вызван дважды с разными параметрами", file=sys.stderr)
+        return EXIT_REPEATED_QUERY
     if missing:
         query, params = missing[0]
         print(f"нужен запрос: {query} {json.dumps(params, ensure_ascii=False, sort_keys=True)}")

@@ -56,6 +56,12 @@ def joined(s, tables=None):
 
 
 class CheckScenarioTests(unittest.TestCase):
+    def test_same_query_twice_rejected(self):
+        steps = GOOD.steps + [Step("groups-student-memberships", "groups2", {"student_id": "student.id"})]
+        out = joined(replace(GOOD, steps=steps))
+        self.assertIn("groups-student-memberships", out)
+        self.assertIn("больше одного раза", out)
+
     def test_good_scenario_clean(self):
         self.assertEqual(check_scenario(GOOD, QUERIES, set()), [])
 

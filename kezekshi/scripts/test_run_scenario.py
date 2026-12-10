@@ -319,8 +319,8 @@ class CliTest(unittest.TestCase):
         code, out, _ = self.call({"student-by-contact": [{"id": "u1"}],
                                   "groups-student-memberships": [{"g": 1}, {"g": 2}]})
         self.assertEqual(code, 4)
-        self.assertEqual(out.splitlines()[0], "**Ответ в чат**")
-        self.assertIn("Сценарий не покрывает", out)
+        self.assertEqual(out.splitlines()[0], "**Сценарий не подошёл**")
+        self.assertNotIn("Ответ в чат", out)
         self.assertIn("**Тебе:** разберись сам", out)
 
     def test_missing_contact(self):
@@ -329,6 +329,42 @@ class CliTest(unittest.TestCase):
         code, out, _ = self.call({}, text=t)
         self.assertEqual(code, 0)
         self.assertIn(MISSING_CONTACT, out)
+
+    def test_bad_inputs_exit_2(self):
+        res = self.dir / "results.json"
+        base = ["cli-demo", "--text", str(self.text), "--results", str(res), "--root", self.root]
+        cases = ["not json", "[]", '{"q": 5}', '{"q": [1]}']
+        for body in cases:
+            res.write_text(body, encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                code = main(base)
+            self.assertEqual(code, 2, body)
+            self.assertIn("results.json" if "json" not in body or body != "not json" else "--results", err.getvalue())
+        res.write_text("{}", encoding="utf-8")
+        for argv in (base[:2] + [str(self.dir / "nope.txt")] + base[3:],
+                     base[:4] + [str(self.dir / "nope.json")] + base[5:]):
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                self.assertEqual(main(argv), 2)
+            self.assertTrue(err.getvalue())
+
+    def test_same_query_different_params_exit_5(self):
+        y = CLI_YAML.replace("""  - query: groups-student-memberships
+    as: groups
+    params: {student_id: student.id}
+""", """  - query: groups-student-memberships
+    as: groups
+    params: {student_id: student.id}
+  - query: groups-student-memberships
+    as: groups2
+    params: {student_id: input.contact}
+""")
+        (self.dir / "root" / "scenarios" / "demo" / "cli-demo.yaml").write_text(y, encoding="utf-8")
+        code, out, err = self.call({"student-by-contact": [{"id": "u1"}],
+                                    "groups-student-memberships": []})
+        self.assertEqual(code, 5)
+        self.assertIn("запрос groups-student-memberships вызван дважды с разными параметрами", err)
 
     def test_unknown_id(self):
         code, out, err = self.call({}, sid="no-such")

@@ -576,7 +576,11 @@ def check_scenario(s: Scenario, query_ids: set, write_tables: set) -> list:
     if "input" in aliases:
         add("alias input зарезервирован под входы")
     earlier = set()
+    seen_queries = set()
     for i, step in enumerate(s.steps):
+        if step.query in seen_queries:
+            add(f"запрос {step.query} встречается в шагах больше одного раза", f"шаг {i}")
+        seen_queries.add(step.query)
         if step.query not in query_ids:
             add(f"запроса {step.query} нет в references/queries", f"шаг {i}")
         for key, ref in step.params.items():
