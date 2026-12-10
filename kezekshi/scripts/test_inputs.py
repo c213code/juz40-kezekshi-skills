@@ -78,6 +78,18 @@ class ExtractTest(unittest.TestCase):
         got = extract("пошта: a@example.com.", [InputSpec("c", "email", True)])
         self.assertEqual(got["c"], ["a@example.com"])
 
+    def test_phone_glued_to_word(self):
+        for text in ("тел87011234567", "номер+77011234567", "tel+77011234567"):
+            self.assertEqual(extract(text, CONTACT), {"contact": ["+77011234567"]}, text)
+
+    def test_two_phones_one_glued(self):
+        got = extract("тел87011234567 и 8 702 555 44 33", CONTACT)
+        self.assertEqual(got["contact"], ["+77011234567", "+77025554433"])
+
+    def test_digit_glued_still_ignored(self):
+        for text in ("870112345678", "1+77011234567", "тел870112345678"):
+            self.assertEqual(extract(text, CONTACT), {"contact": []}, text)
+
     def test_empty(self):
         self.assertEqual(extract("", CONTACT), {"contact": []})
 
