@@ -25,7 +25,7 @@ steps:
     as: plan
     params: {student_id: student.id, dup_id: holders.id, dup_phone: holders.phone_number}
 outcomes:
-  - when: "rows(student) == 0 or first(student).deleted == True"
+  - when: "rows(student) == 0"
     answer: "Бұл пошта бойынша аккаунт табылмады. Оқушы платформаға кіретін поштаны жіберіңіз."
     duty: "ничего, жди почту, по которой ученик входит"
   - when: "rows(student) > 1"

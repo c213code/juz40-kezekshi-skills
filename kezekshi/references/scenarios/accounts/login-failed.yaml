@@ -13,7 +13,7 @@ signs:
 inputs:
   contact: {from: text, kind: email_or_phone, required: true}
 steps:
-  - query: student-by-contact
+  - query: accounts-by-contact-all
     as: student
     params: {contact: input.contact}
   - query: accounts-login-state
@@ -23,9 +23,9 @@ outcomes:
   - when: "rows(student) == 0"
     answer: "Бұл пошта немесе нөмір бойынша аккаунт табылмады. Оқушы төлем кезінде көрсеткен поштаны немесе нөмірді нақтылап жіберіңіз."
     duty: "ничего, жди другой контакт"
-  - when: "rows(student) > 1"
+  - when: "count(student, \"deleted\", False) > 1"
     answer: "Бұл байланысқа бірнеше аккаунт тіркелген. Оқушы қай поштамен кіріп жүргенін жіберіңіз."
-    duty: "у контакта несколько аккаунтов: дождись почты, по которой ученик входит"
+    duty: "у контакта несколько живых аккаунтов: дождись почты, по которой ученик входит"
   - when: "first(login).deleted == True"
     answer: "Бұл аккаунт өшірілген, сондықтан кіре алмайды. Оқушы басқа поштамен оқып жүрген болса, соны жіберіңіз."
     duty: "аккаунт удалён: ищи живой аккаунт ученика; восстанавливать только по решению менеджера"

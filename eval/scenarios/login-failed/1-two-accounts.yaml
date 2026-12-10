@@ -1,6 +1,6 @@
 text: +77000000001 кіре алмай тұр
 results:
-  student-by-contact:
+  accounts-by-contact-all:
   - id: s1
     username: a@example.com
     firstname: Оқушы

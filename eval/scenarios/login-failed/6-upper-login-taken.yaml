@@ -1,6 +1,6 @@
 text: +77000000001 логин немесе пароль қате деп шығады
 results:
-  student-by-contact:
+  accounts-by-contact-all:
   - id: s1
     username: A@example.com
     firstname: Оқушы

@@ -10,7 +10,7 @@ signs:
 inputs:
   contact: {from: text, kind: email_or_phone, required: true}
 steps:
-  - query: student-by-contact
+  - query: accounts-by-contact-all
     as: student
     params: {contact: input.contact}
   - query: payments-family-months
@@ -21,9 +21,9 @@ outcomes:
     answer: "Бұл пошта немесе нөмір бойынша аккаунт табылмады, сондықтан форма оны таппайды. Оқушы тіркелген поштаны не нөмірді жіберіңіз."
     duty: "аккаунта нет: ссылку не делать, пока не найден аккаунт; контакт мог быть в платеже, а не в аккаунте — payment-wrong-account"
     risk: money
-  - when: "rows(student) > 1"
+  - when: "count(student, \"deleted\", False) > 1"
     answer: "Бұл байланысқа бірнеше аккаунт тіркелген. Сілтеме қай аккаунтқа керек екенін, сол аккаунттың поштасын жіберіңіз."
-    duty: "у контакта несколько аккаунтов: ссылку только на тот, где ученик учится"
+    duty: "у контакта несколько живых аккаунтов: ссылку только на тот, где ученик учится"
     risk: money
   - when: "first(student).deleted == True"
     answer: "Бұл аккаунт өшірілген, сондықтан төлем формасы оны таппайды. Оқушы басқа поштамен оқып жүрсе, соны жіберіңіз."

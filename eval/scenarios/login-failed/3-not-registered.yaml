@@ -1,6 +1,6 @@
 text: a@example.com сброс жасаса хат келмейді, тіркелу сілтемесі керек
 results:
-  student-by-contact:
+  accounts-by-contact-all:
   - id: s1
     username: a@example.com
     firstname: Оқушы

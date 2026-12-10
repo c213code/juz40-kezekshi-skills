@@ -1,7 +1,7 @@
 text: a@example.com екі пәнге сілтеме керек, смарт пен джуниор бірге алынбайды деп
   шығып тұр
 results:
-  student-by-contact:
+  accounts-by-contact-all:
   - id: s1
     username: a@example.com
     firstname: Тест

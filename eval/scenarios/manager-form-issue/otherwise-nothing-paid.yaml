@@ -1,6 +1,6 @@
 text: a@example.com смарт пен джуниор бірге алынбайды деп шығып тұр
 results:
-  student-by-contact:
+  accounts-by-contact-all:
   - id: s1
     username: a@example.com
     firstname: Оқушы

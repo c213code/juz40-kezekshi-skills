@@ -1,6 +1,6 @@
 text: a@example.com қазір сыртқы сату менеджері, соны куратор деп ауыстырып беріңіз
 results:
-  student-by-contact:
+  accounts-by-contact-all:
   - id: s1
     username: a@example.com
     firstname: Тест

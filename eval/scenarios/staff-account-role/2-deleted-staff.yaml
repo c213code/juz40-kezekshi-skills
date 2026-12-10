@@ -1,7 +1,7 @@
 text: a@example.com почтасы қолданушыларда шықпай тұр, куратор аккаунтына кіре алмай
   жатыр
 results:
-  student-by-contact:
+  accounts-by-contact-all:
   - id: s1
     username: a@example.com
     firstname: Тест

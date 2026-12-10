@@ -1,6 +1,6 @@
 text: a@example.com осы поштаға админ аккаунт ашып беріңіз, жаңа қолдау менеджері
 results:
-  student-by-contact:
+  accounts-by-contact-all:
   - id: s1
     username: a@example.com
     firstname: Оқушы

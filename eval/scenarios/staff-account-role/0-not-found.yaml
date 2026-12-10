@@ -1,5 +1,5 @@
 text: a@example.com +77000000001 осы ақпарат бойынша админ аккаунт ашу керек
 results:
-  student-by-contact: []
+  accounts-by-contact-all: []
 expect:
   outcome: 0

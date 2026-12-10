@@ -1,6 +1,6 @@
 text: a@example.com қайтадан куратор аккаунтқа ауыстырып бере аласыздар ма
 results:
-  student-by-contact:
+  accounts-by-contact-all:
   - id: s1
     username: a@example.com
     firstname: Тест

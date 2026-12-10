@@ -1,6 +1,6 @@
 text: a@example.com джуниор пәнін қоссақ, басқа бағыт төленген деп шығады
 results:
-  student-by-contact:
+  accounts-by-contact-all:
   - id: s1
     username: a@example.com
     firstname: Оқушы

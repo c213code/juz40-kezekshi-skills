@@ -1,6 +1,6 @@
 text: +77000000001 сайттан тіркелген, платформаға кіре алмай отыр
 results:
-  student-by-contact:
+  accounts-by-contact-all:
   - id: s1
     username: a@example.com
     firstname: Оқушы

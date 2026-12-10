@@ -1,6 +1,6 @@
 text: a@example.com логин немесе пароль қате деп шығады, нөмірмен кіреді
 results:
-  student-by-contact:
+  accounts-by-contact-all:
   - id: s1
     username: A@example.com
     firstname: Оқушы

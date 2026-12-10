@@ -1,6 +1,6 @@
 text: a@example.com пән директорының аккаунтын админ қылып беріңіз
 results:
-  student-by-contact:
+  accounts-by-contact-all:
   - id: s1
     username: a@example.com
     firstname: Тест

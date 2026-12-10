@@ -1,6 +1,6 @@
 text: a@example.com бір айда бір бағыт деп форма пәнді қоспай тұр
 results:
-  student-by-contact:
+  accounts-by-contact-all:
   - id: s1
     username: a@example.com
     firstname: Тест
