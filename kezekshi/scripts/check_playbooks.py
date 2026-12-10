@@ -659,13 +659,25 @@ def _check_scenarios(root: Path, query_ids: set) -> list:
     return violations
 
 
+def _check_fixture_pii(folder: Path | None) -> list:
+    """Персональные данные в фикстурах `eval/scenarios/<id>/*.yaml` (заглушки разрешены)."""
+    if folder is None or not Path(folder).is_dir():
+        return []
+    out = []
+    for path in sorted(Path(folder).glob("*/*.yaml")):
+        name = f"eval/scenarios/{path.parent.name}/{path.name}"
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for kind in _scenario_personal_data(line):
+                out.append(f"{name}:{number}: персональные данные ({kind}), заменить заглушкой")
+    return out
+
+
 def check_tree(root: Path, eval_scenarios: Path | None = None) -> list:
     root = Path(root)
     if eval_scenarios is None:
         parents = root.resolve().parents
         candidate = parents[1] / "eval" / "scenarios" if len(parents) > 1 else None
         eval_scenarios = candidate if candidate and candidate.is_dir() else None
-    # eval_scenarios: фикстуры прогона сценариев; их проверку добавит отдельная задача.
     violations = []
     playbooks = root / "playbooks"
     queries = set()
@@ -683,6 +695,7 @@ def check_tree(root: Path, eval_scenarios: Path | None = None) -> list:
                 violations.append(f"{relative}:1: section в шапке ({section}) не совпадает с папкой")
 
     violations.extend(_check_scenarios(root, queries))
+    violations.extend(_check_fixture_pii(eval_scenarios))
 
     if not playbooks.is_dir():
         return violations
