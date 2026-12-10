@@ -6,7 +6,7 @@
 --             текущая неделя курса закрыта, пока не SUCCESS все интерактивы (INTERACTIVE или INTERACTIVE_BEINE)
 --             прошлой недели; замок снимается сам во вторник 22:00 по Алматы недели, которую он закрывает.
 --             gate_unfinished — незавершённых интерактивов прошлой недели в закрытых сейчас группах,
---             gate_course / gate_lesson — пример, gate_unlock — когда замок снимется сам (UTC);
+--             gate_course, gate_lesson, gate_unlock — из одной строки: курс, урок и когда замок снимется сам (UTC);
 --           theory_* — недельный замок по теории (courses.weekly_theory_gate_enabled): ҮЖ, квиз и др. типы из
 --             weekly_theory_gated_rating_task_types открываются после всех «Теориялық сабақ» недели.
 --             theory_unfinished — не пройденных (нет прогресса или CREATED) ТС текущей недели, theory_course — пример;
@@ -75,6 +75,10 @@ gate as (
            < ((cur.first_date + ((2 - cast(extract(isodow from cur.first_date) as integer) + 7) % 7) + time '22:00')
                  at time zone 'Asia/Almaty') at time zone 'UTC'
 ),
+gate1 as (
+    -- пример для ответа: курс, урок и срок из одной строки (замок, который снимется раньше всех)
+    select course, lesson, unlock_utc from gate order by unlock_utc, course, lesson limit 1
+),
 theory as (
     select ag.course, l.id
       from ag
@@ -106,9 +110,9 @@ ps as (
 select
     (select count(*) from ag) as active_groups,
     (select count(*) from gate) as gate_unfinished,
-    (select min(course) from gate) as gate_course,
-    (select min(lesson) from gate) as gate_lesson,
-    (select min(unlock_utc) from gate) as gate_unlock,
+    (select course from gate1) as gate_course,
+    (select lesson from gate1) as gate_lesson,
+    (select unlock_utc from gate1) as gate_unlock,
     (select count(*) from theory) as theory_unfinished,
     (select min(course) from theory) as theory_course,
     (select course from nxt) as next_course,

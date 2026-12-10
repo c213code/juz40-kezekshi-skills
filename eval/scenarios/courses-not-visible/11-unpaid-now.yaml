@@ -1,4 +1,4 @@
-text: a@example.com пәні платформада көрінбейді
+text: a@example.com курс төленбеген деп тұр, бірақ төлеген
 results:
   student-by-contact:
   - id: s1
@@ -17,13 +17,14 @@ results:
     stream: Биология SMART ҚАЗАН
     is_course_finished: false
     in_group_now: true
-    cabinet_link: false
-    money: 0
-    link_candidates: 0
-    link_payment_id: null
-    paid_through: null
+    cabinet_link: true
+    money: 25000
+    link_candidates: 1
+    link_payment_id: ph1
+    paid_through: '2026-11-30T19:00:00'
     next_paid_from: null
-    problem: 5_no_money
+    mismatch_windows: 0
+    problem: 7_unpaid_now
   - stream_id: st2
     stream: Химия SMART ҚАЗАН
     is_course_finished: false
@@ -34,6 +35,7 @@ results:
     link_payment_id: ph1
     paid_through: '2026-12-31T19:00:00'
     next_paid_from: null
-    problem: 7_ok
+    mismatch_windows: 0
+    problem: 8_ok
 expect:
-  outcome: 9
+  outcome: 11

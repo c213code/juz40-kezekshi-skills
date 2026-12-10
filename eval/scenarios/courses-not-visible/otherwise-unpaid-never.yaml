@@ -23,7 +23,8 @@ results:
     link_payment_id: ph1
     paid_through: null
     next_paid_from: null
-    problem: 6_unpaid_now
+    mismatch_windows: 0
+    problem: 7_unpaid_now
 expect:
   fallback: agent
-  reason: исход 12
+  reason: исход 13

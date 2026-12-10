@@ -1,4 +1,4 @@
-text: a@example.com курстар шықпай тұр
+text: a@example.com ағым ауыстырылған, қараша төленген бірақ белгі сұр тұр
 results:
   student-by-contact:
   - id: s1
@@ -21,9 +21,10 @@ results:
     money: 25000
     link_candidates: 1
     link_payment_id: ph1
-    paid_through: '2026-12-31T19:00:00'
+    paid_through: '2026-10-31T19:00:00'
     next_paid_from: null
-    problem: 7_ok
+    mismatch_windows: 1
+    problem: 3_window_mismatch
   - stream_id: st2
     stream: Химия SMART ҚАЗАН
     is_course_finished: false
@@ -34,6 +35,7 @@ results:
     link_payment_id: ph1
     paid_through: '2026-12-31T19:00:00'
     next_paid_from: null
-    problem: 7_ok
+    mismatch_windows: 0
+    problem: 8_ok
 expect:
-  outcome: 11
+  outcome: 7

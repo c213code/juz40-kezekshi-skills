@@ -1,5 +1,4 @@
-text: a@example.com биология теориялық сабақтың тестін аяқтауды басса, тест басталмады
-  деп шығады
+text: +77000000001 тест басталмады деп шығады
 results:
   student-by-contact:
   - id: s1
@@ -14,8 +13,8 @@ results:
     parent_id: null
     created_at: '2026-09-01T10:00:00'
   lessons-progress-issues:
-  - lecture_no_finish: 0
-    lecture_fixable: 0
+  - lecture_no_finish: 12
+    lecture_fixable: 9
     lecture_minitest_late: 0
     late_lesson: null
     retake_required: 0
@@ -23,4 +22,4 @@ results:
     unfinished_tests: 1
     unfinished_lesson: 1-QUIZ
 expect:
-  outcome: 5
+  outcome: 2

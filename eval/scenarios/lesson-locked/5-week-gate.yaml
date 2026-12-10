@@ -28,4 +28,4 @@ results:
     ps_zero_lesson: null
     ps_zero_deps: null
 expect:
-  outcome: 3
+  outcome: 5

@@ -1,4 +1,4 @@
-text: a@example.com 3-ай 3-апта пс үшін 0 балл қойылып кеткен, қайта ашу керек
+text: a@example.com пс 0 болып тұр, қайта ашу керек
 results:
   student-by-contact:
   - id: s1
@@ -26,6 +26,6 @@ results:
     ps_zero: 1
     ps_zero_id: p1
     ps_zero_lesson: №1 ПРАКТИКАЛЫҚ САБАҚ
-    ps_zero_deps: 0
+    ps_zero_deps: 1
 expect:
-  outcome: 5
+  outcome: 4

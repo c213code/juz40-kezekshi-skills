@@ -23,4 +23,4 @@ results:
     unfinished_tests: 0
     unfinished_lesson: null
 expect:
-  outcome: 2
+  outcome: 5

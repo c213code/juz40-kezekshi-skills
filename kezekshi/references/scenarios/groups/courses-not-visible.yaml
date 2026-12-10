@@ -35,9 +35,9 @@ outcomes:
     answer: "Бұл аккаунтта ешбір ағымға төлем де, топ та жоқ. Төлем қай поштаға жасалғанын, пәнді және менеджерді жазыңыз."
     duty: "ни групп, ни оплат: оплата на другой аккаунт (часто почта родителя) или не проведена — ищи платёж по почте и телефону в payment_histories"
     risk: money
-  - when: "first(vis).problem == '1_no_link_paid' and first(vis).link_candidates == 1"
+  - when: "first(vis).problem == '1_no_link_paid' and first(vis).link_candidates == 1 and first(vis).in_group_now == True"
     answer: "Оқушының «{vis.stream}» бойынша төлемі бар, бірақ ағымға байланбай қалған еді, түзеттік. 15 минуттан кейін платформаға қайта кірсе, курс көрінеді."
-    duty: "деньги на потоке есть ({vis.money} ₸), связки платёж–поток нет (2-17, правка А): «Правка» добавляет связку с единственным подходящим платежом. Если ученика нет в живой группе потока — потом посадка transfer с fromGroupId = null (3-11); затем all-info/cache/clear?studentId={student.id}; ответ после"
+    duty: "деньги на потоке есть ({vis.money} ₸), ученик в живой группе, связки платёж–поток нет (2-17, правка А): «Правка» добавляет связку с единственным подходящим платежом, у которого есть деньги на этом потоке; затем all-info/cache/clear?studentId={student.id}; ответ после"
     risk: data
     fix:
       sql: |
@@ -48,6 +48,9 @@ outcomes:
                         WHERE ph.id = cast(:payment_id as uuid) AND ph.student_id = cast(:student_id as uuid)
                           AND ph.status = 'SUCCESS' AND ph.old_payment_history_id IS NULL
                           AND NOT coalesce(ph.deleted, false))
+           AND EXISTS (SELECT 1 FROM payment_allocations pa
+                        WHERE pa.payment_history_id = cast(:payment_id as uuid)
+                          AND pa.stream_id = cast(:stream_id as uuid) AND NOT pa.deleted AND pa.paid > 0)
            AND NOT EXISTS (SELECT 1 FROM payment_histories ph
                              JOIN payment_histories_streams x ON x.payment_history_id = ph.id
                             WHERE ph.student_id = cast(:student_id as uuid) AND x.stream_id = cast(:stream_id as uuid)
@@ -61,27 +64,32 @@ outcomes:
       verify: groups-cabinet-visibility
   - when: "first(vis).problem == '1_no_link_paid'"
     answer: "Оқушының «{vis.stream}» бойынша төлемі бар, бірақ ағымға байланбай қалған. Әзірлеушілер тексеріп, түзетеді, кейін хабарлаймыз."
-    duty: "денег {vis.money} ₸, связки нет, а подходящих платежей {vis.link_candidates} (не один): какой связывать — по леджеру вручную (2-17, правка А)"
+    duty: "денег {vis.money} ₸, связки нет; подходящих платежей {vis.link_candidates} (не один) или ученика нет в живой группе потока: какой платёж связывать — по леджеру вручную (2-17, правка А), без группы — потом посадка transfer с fromGroupId = null (3-11)"
     risk: money
   - when: "first(vis).problem == '2_not_in_group'"
     answer: "Оқушының «{vis.stream}» ағымына төлемі бар, бірақ ешбір топқа қосылмаған, сондықтан сабақтары ашылмайды. Топқа қосып береміз, кейін курс ашылады."
     duty: "связка есть, живой группы потока нет (3-11): POST /v1/manager/commerce/enroll/transfer (studentId, streamId, fromGroupId = null, toGroupId) (ADMIN, HEAD_TEACHER); группу — groups-stream-groups, при пакете проверь все предметы; QAZTEST и бонусные потоки — 3-12; потом all-info/cache/clear; ответ после"
     risk: data
-  - when: "first(vis).problem == '3_future_month'"
-    answer: "«{vis.stream}» бойынша келесі төленген ай {vis.next_paid_from|almaty}-да ашылады, ал қазіргі ай төленбеген. Ай қате таңдалған болса, менеджер «Төлемді түзету» арқылы ауыстырсын."
-    duty: "оплачено будущее окно, текущего нет: часто менеджер провёл не тот месяц (2-03 — метка серая после ручной замены потока); перенос месяца — форма ADMIN, деньги не трогай без менеджера"
-  - when: "first(vis).problem == '4_finished_paid'"
+  - when: "first(vis).problem == '3_window_mismatch'"
+    answer: "«{vis.stream}» бойынша {vis.mismatch_windows} ай сабаққа ашық, бірақ кабинет оны төленбеген деп көрсетіп тұр (ағым ауыстыру не ескі доплата). Әзірлеушілер тексеріп, хабарлаймыз."
+    duty: "окно оплачено для доступа (v_paid_windows), но не для кабинета: отметка на платеже замены (LEGACY_MANUAL, 2-03 — перепривязка sgmp к оригинальному платежу до закрытия окна), на доплате V1 (2-17 исход 3 — задача разработчику) или на платеже без student_id ученика; смотри payments-stream-windows (paid_cabinet / paid_view); деньги не трогай без менеджера"
+    risk: money
+  - when: "first(vis).problem == '4_future_month'"
+    answer: "«{vis.stream}» бойынша келесі төленген ай {vis.next_paid_from|almaty}-да ашылады, ал қазіргі айға төлем белгіленбеген. Ай қате таңдалған болса, менеджерге жазыңыз."
+    duty: "оплачено будущее окно, текущего нет: часто менеджер провёл не тот месяц; перенос месяца — форма ADMIN «Төлемді түзету», деньги не трогай без менеджера; в разрыве между окнами сюда тоже попадает — сверь окна в payments-stream-windows"
+    risk: money
+  - when: "first(vis).problem == '5_finished_paid'"
     answer: "«{vis.stream}» ағымы аяқталған деп белгіленген, сондықтан курс «Архивтегі курстар» бөлімінде тұр. Қай айдың сабақтары керек екенін жазыңыз."
     duty: "поток is_course_finished при оплате на текущее или будущее окно (3-20): вернуть поток в активные — решение методиста или админа (затронет всех учеников потока); если нужен новый курс — ждать, пока методист создаст месяц"
-  - when: "first(vis).problem == '5_no_money'"
+  - when: "first(vis).problem == '6_no_money'"
     answer: "Оқушы «{vis.stream}» тобында тұр, бірақ бұл ағымға төлем жоқ (ауыстырылған не төленбеген), сондықтан курс көрінбейді."
     duty: "в группе без связки и денег: деньги перенесены или не оплачено; куда ушли — «Төлемді түзету» и payments-stream-windows; учиться должен — вопрос оплаты к менеджеру"
     risk: money
-  - when: "first(vis).problem == '6_unpaid_now' and first(vis).paid_through != None"
-    answer: "«{vis.stream}» бойынша соңғы төленген терезе {vis.paid_through|almaty}-да жабылған, келесі ай төленбеген, сондықтан курс «Курс төленбеген» деп тұр."
+  - when: "first(vis).problem == '7_unpaid_now' and first(vis).paid_through != None"
+    answer: "«{vis.stream}» бойынша соңғы төленген айдың мерзімі {vis.paid_through|almaty}-да аяқталған, жүйеде келесі айға төлем белгіленбеген, сондықтан «Курс төленбеген» деп тұр."
     duty: "закрытое неоплаченное окно; если месяц оплачен или выдан — сверка доступа POST /v1/manager/commerce/enroll/reconcile (ADMIN), доплата V1 — 2-17 исход 3, окно на отменённой ссылке — 3-14"
     risk: money
-  - when: "first(vis).problem == '7_ok'"
+  - when: "first(vis).problem == '8_ok'"
     answer: "Төлем, топ және ағымдағы ай жүйеде дұрыс тұр, кабинет ескі деректі көрсетуі мүмкін. Оқушы 15 минуттан кейін шығып, қайта кірсін не қосымшаны жаңартсын."
     duty: "данные верные: если и после перезахода нет — POST /v1/test/students/all-info/cache/clear?studentId={student.id} (ADMIN); жалоба про пакет — проверь все предметы, не только первый поток"
   - when: otherwise
@@ -92,4 +100,5 @@ examples:
   - "+77000000002 курстар шықпай тұр"
   - "b@example.com смарт продан ауысып еді, сабақтарының достубы ашылмай тұр"
   - "c@example.com оқушы қазанға тіркелген, тамыздың заттары шығып тұр"
+  - "d@example.com менеджер желтоқсанға төлем жасаған, қазіргі айдың сабақтары ашылмай тұр"
 verified: {date: "2026-12-10", juz40: "e126883778", juz40-front: "9b1c09478c"}
