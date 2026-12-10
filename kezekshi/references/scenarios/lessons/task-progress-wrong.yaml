@@ -41,10 +41,14 @@ outcomes:
     answer: "Оқушының {prog.lecture_fixable} теориялық сабағы дедлайнға дейін қаралған, бірақ жүйелік қатемен «кешікті» деп тұрған еді, түзеттік. Бетті жаңартса, белгі кетеді, ал басқа тапсырма туралы болса, пәні мен ай-аптасын жазыңыз."
     duty: "баг: лекция SUCCESS по видео без finish_time, фронт рисует «Кешікті» (5-06, 5-20); баг массовый, правка только по просьбе про этого ученика. Если просили не про лекции — правку не жми, разбор по 5-04/5-21/9-10. Ещё {prog.lecture_minitest_late} лекций с мини-тестом после дедлайна — там «кешікті» верно, допиши это в ответ. «Правка» ставит finish_time = updated_at у {prog.lecture_fixable} лекций ТС за 30 дней, изменённых до дедлайна; потом один вызов evicting studentLessonAndProgressCache::{student.id}_ (не в цикле); звёзды за дни с такими лекциями — куратор «Қалпына келтіру» (9-03); ответ после"
     risk: data
+    # updated_at здесь намеренно не трогаем: он — время просмотра, из него ставится finish_time (в SET берётся
+    # старое значение), а GroupRepository (juz40 origin/master, GroupRepository.java:1538, :1651) берёт
+    # p.updated_at лекции как время последнего урока — now() сдвинул бы эти лекции в «последние».
+    # version не управляется JPA (@Version закомментирован, BaseEntity.java:36-37), +1 только для истории.
     fix:
       sql: |
         BEGIN;
-        UPDATE progresses SET finish_time = updated_at
+        UPDATE progresses SET finish_time = updated_at, version = version + 1
          WHERE student_id = :student_id AND status = 'SUCCESS' AND finish_time IS NULL AND NOT deleted
            AND lesson_id IN (SELECT l.id FROM lessons l
                               WHERE l.lesson_type = 'LECTURE' AND l.rating_task_type = 'TEORIYALYK_TAPSYRMA'

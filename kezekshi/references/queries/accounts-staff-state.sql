@@ -3,7 +3,7 @@
 -- что даёт: одна строка — состояние аккаунта сотрудника перед открытием или сменой роли:
 --           deleted — аккаунт удалён (мягко): не входит и не виден в «Қолданушылар»;
 --           has_password — регистрация завершена (User.isRegistered); без неё роль менять рано;
---           created_at — когда аккаунт создан (UTC);
+--           created_at — когда аккаунт создан (UTC); created_almaty — то же по Алматы (+5), для даты в ответе;
 --           roles_kk — роли через запятую названиями из интерфейса (juz40-front kk.json: ADMIN, CURATOR, HEAD_TEACHER,
 --             METHODIST, STUDENT, TEACHER, MANAGER, PARENT, CAREER_ADVISOR; у INTERNAL_MANAGER и STORY_AUTHOR своих
 --             названий нет — «Ішкі менеджер», «Сторис авторы»); is_admin, is_student, is_staff (роль из RoleEnum.getStaffRoles:
@@ -15,10 +15,11 @@
 -- логика: роли меняет только PUT /v1/users/{id}/roles (ADMIN): назначить ADMIN и изменить роли админа нельзя
 --         (UserAppService.changeUserRoles: cannot_assign_admin_role, cannot_change_admin_roles); во фронте ручки нет.
 --         Форма «Қолданушы қосу» (POST /v1/users, ADMIN и HEAD_TEACHER) роли ADMIN не предлагает. juz40, origin/master.
--- время: created_at в UTC, Алматы +5
+-- время: created_at в UTC, created_almaty = created_at + 5 часов
 select u.deleted,
        u.password is not null as has_password,
        u.created_at,
+       u.created_at + interval '5 hour' as created_almaty,
        array_to_string(array(
            select case r when 'ADMIN' then 'Админ' when 'CURATOR' then 'Куратор' when 'HEAD_TEACHER' then 'Пән директоры'
                          when 'METHODIST' then 'Методист' when 'TEACHER' then 'Мұғалім'

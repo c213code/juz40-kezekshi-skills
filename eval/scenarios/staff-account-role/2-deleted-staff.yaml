@@ -1,5 +1,4 @@
-text: a@example.com почтасы қолданушыларда шықпай тұр, куратор аккаунтына кіре алмай
-  жатыр
+text: a@example.com почтасы қолданушыларда шықпай тұр, куратор аккаунтына кіре алмай жатыр
 results:
   accounts-by-contact-all:
   - id: s1
@@ -17,6 +16,7 @@ results:
   - deleted: true
     has_password: true
     created_at: '2026-11-16T10:00:00'
+    created_almaty: '2026-11-16T15:00:00'
     roles_kk: Куратор
     is_admin: false
     is_student: false
