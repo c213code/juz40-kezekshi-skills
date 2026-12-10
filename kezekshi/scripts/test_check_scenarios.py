@@ -1,0 +1,338 @@
+import sys
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+from build_playbooks import write_scenario_index  # noqa: E402
+from check_playbooks import check_scenario, check_tree  # noqa: E402
+from scenario import Fix, InputSpec, Outcome, Scenario, Step  # noqa: E402
+
+QUERIES = {"student-by-contact", "groups-student-memberships", "fix-precheck", "fix-verify"}
+
+FIX = Fix(
+    sql="BEGIN;\nUPDATE group_students SET active = true WHERE student_id = :student_id;\nCOMMIT;",
+    params={"student_id": "student.id"},
+    tables=["group_students"],
+    precheck="fix-precheck",
+    expected_rows="rows(groups)",
+    verify="fix-verify",
+)
+
+GOOD = Scenario(
+    id="lessons-not-visible",
+    title="Ученик не видит урок",
+    area="lessons",
+    signs=["сабақ ашылмай тұр", "урок не открывается"],
+    inputs=[InputSpec("contact", "email_or_phone", True)],
+    steps=[
+        Step("student-by-contact", "student", {"contact": "input.contact"}),
+        Step("groups-student-memberships", "groups", {"student_id": "student.id"}),
+    ],
+    outcomes=[
+        Outcome("rows(student) == 0", "Бұл пошта бойынша аккаунт табылмады. Логинді тексеріп жіберіңіз.",
+                "ничего, отправь ответ", None, None, None),
+        Outcome("rows(groups) == 0", "{student.name}, сіздің топқа қосылмағаныңыз анықталды.",
+                "группа пуста у {input.contact}, с {student.created|date}", "data", None, None),
+        Outcome("otherwise", None, "", None, "agent", None),
+    ],
+    examples=["обезличенное обращение, user1@example.com, +77000000001"],
+    verified={"date": "2026-12-10"},
+    path=Path("lessons/lessons-not-visible.yaml"),
+)
+
+
+def with_outcomes(*outcomes, **kw):
+    return replace(GOOD, outcomes=list(outcomes), **kw)
+
+
+LAST = Outcome("otherwise", None, "", None, "agent", None)
+
+
+def joined(s, tables=None):
+    return "\n".join(check_scenario(s, QUERIES, tables or set()))
+
+
+class CheckScenarioTests(unittest.TestCase):
+    def test_good_scenario_clean(self):
+        self.assertEqual(check_scenario(GOOD, QUERIES, set()), [])
+
+    def test_good_scenario_with_fix_clean(self):
+        s = with_outcomes(Outcome("rows(groups) == 0", "Тобыңыз қосылды.", "", "data", None, FIX), LAST)
+        self.assertEqual(check_scenario(s, QUERIES, {"group_students"}), [])
+
+    def test_last_must_be_otherwise(self):
+        s = with_outcomes(Outcome("rows(student) == 0", "Аккаунт жоқ.", "", None, None, None))
+        self.assertIn("последний исход должен быть otherwise", joined(s))
+
+    def test_last_when_must_be_exactly_otherwise(self):
+        s = with_outcomes(Outcome("rows(student) == 0 or otherwise", None, "", None, "agent", None))
+        self.assertIn("последний исход должен быть otherwise", joined(s))
+
+    def test_otherwise_in_the_middle(self):
+        s = with_outcomes(Outcome("otherwise", "Жауап.", "", None, None, None), LAST)
+        self.assertIn("otherwise только последним", joined(s))
+
+    def test_outcome_needs_answer_or_fallback(self):
+        s = with_outcomes(Outcome("rows(student) == 0", None, "x", None, None, None), LAST)
+        self.assertIn("исход 0: нет ни answer, ни fallback", joined(s))
+
+    def test_fallback_outcome_without_answer_ok(self):
+        s = with_outcomes(Outcome("rows(student) == 0", None, "", None, "agent", None), LAST)
+        self.assertEqual(check_scenario(s, QUERIES, set()), [])
+
+    def test_bad_risk_value(self):
+        s = with_outcomes(Outcome("rows(student) == 0", "Жоқ.", "", "huge", None, None), LAST)
+        self.assertIn("risk huge", joined(s))
+
+    def test_fix_needs_risk_data(self):
+        for risk in (None, "money"):
+            s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", risk, None, FIX), LAST)
+            self.assertIn("fix требует risk: data", joined(s, {"group_students"}))
+
+    def test_fix_table_not_allowed(self):
+        fix = replace(FIX, tables=["users"])
+        s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", "data", None, fix), LAST)
+        self.assertIn("таблица users не в write-tables.txt", joined(s))
+
+    def test_fix_ddl_rejected(self):
+        for stmt in ("ALTER TABLE users ADD COLUMN x int", "drop table users", "TRUNCATE users",
+                     "GRANT ALL ON users TO x", "revoke all on users from x", "COPY users TO '/tmp/x'",
+                     "CREATE TABLE t (id int)"):
+            fix = replace(FIX, sql=f"BEGIN;\n{stmt};\nCOMMIT;")
+            s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", "data", None, fix), LAST)
+            self.assertIn("DDL", joined(s, {"group_students"}), stmt)
+
+    def test_fix_ddl_word_inside_literal_or_comment_is_ok(self):
+        sql = "BEGIN;\n-- drop nothing\nUPDATE group_students SET note = 'copy of' WHERE student_id = :student_id;\nCOMMIT;"
+        s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", "data",
+                                  None, replace(FIX, sql=sql)), LAST)
+        self.assertEqual(check_scenario(s, QUERIES, {"group_students"}), [])
+
+    def test_fix_write_outside_transaction(self):
+        fix = replace(FIX, sql="UPDATE group_students SET active = true WHERE student_id = :student_id")
+        s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", "data", None, fix), LAST)
+        self.assertIn("вне транзакции", joined(s, {"group_students"}))
+
+    def test_fix_unknown_precheck_and_verify(self):
+        fix = replace(FIX, precheck="nope-1", verify="nope-2")
+        s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", "data", None, fix), LAST)
+        text = joined(s, {"group_students"})
+        self.assertIn("запроса nope-1 нет", text)
+        self.assertIn("запроса nope-2 нет", text)
+
+    def test_fix_params_must_reference_known(self):
+        fix = replace(FIX, params={"student_id": "ghost.id", "x": "input.nothing"})
+        s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", "data", None, fix), LAST)
+        text = joined(s, {"group_students"})
+        self.assertIn("ghost", text)
+        self.assertIn("input.nothing", text)
+
+    def test_fix_expected_rows_syntax(self):
+        fix = replace(FIX, expected_rows="rows(ghost)")
+        s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", "data", None, fix), LAST)
+        self.assertIn("expected_rows", joined(s, {"group_students"}))
+
+    def test_unknown_query(self):
+        s = replace(GOOD, steps=[Step("no-such-query", "student", {})])
+        s = with_outcomes(Outcome("rows(student) == 0", "Жоқ.", "", None, None, None), LAST, steps=s.steps)
+        self.assertIn("запроса no-such-query нет в references/queries", joined(s))
+
+    def test_step_param_unknown_alias(self):
+        steps = [Step("student-by-contact", "student", {"c": "input.contact"}),
+                 Step("groups-student-memberships", "groups", {"student_id": "later.id"}),
+                 Step("fix-precheck", "later", {})]
+        self.assertIn("later", joined(replace(GOOD, steps=steps)))
+
+    def test_step_param_undeclared_input(self):
+        steps = [Step("student-by-contact", "student", {"c": "input.phone"})]
+        self.assertIn("input.phone", joined(replace(GOOD, steps=steps)))
+
+    def test_step_param_bad_form(self):
+        steps = [Step("student-by-contact", "student", {"c": "contact"})]
+        self.assertIn("contact", joined(replace(GOOD, steps=steps)))
+
+    def test_when_syntax_error(self):
+        s = with_outcomes(Outcome("rows(ghost) == 0", "Жоқ.", "", None, None, None), LAST)
+        self.assertIn("исход 0: условие", joined(s))
+
+    def test_fill_unknown_alias(self):
+        s = with_outcomes(Outcome("rows(student) == 0", "Төлем {payments.sum} бар.", "", None, None, None), LAST)
+        self.assertIn("payments", joined(s))
+
+    def test_fill_undeclared_input(self):
+        s = with_outcomes(Outcome("rows(student) == 0", "Сіз {input.email} деп жаздыңыз.", "", None, None, None), LAST)
+        self.assertIn("input.email", joined(s))
+
+    def test_fill_unknown_filter(self):
+        s = with_outcomes(Outcome("rows(student) == 0", "Күні {student.created|upper}.", "", None, None, None), LAST)
+        self.assertIn("фильтр upper", joined(s))
+
+    def test_fill_in_duty_checked(self):
+        s = with_outcomes(Outcome("rows(student) == 0", "Жоқ.", "см. {ghost.x}", None, None, None), LAST)
+        self.assertIn("ghost", joined(s))
+
+    def test_fill_malformed(self):
+        s = with_outcomes(Outcome("rows(student) == 0", "Бар {student}.", "", None, None, None), LAST)
+        self.assertIn("подстановка {student}", joined(s))
+
+    def test_answer_too_long(self):
+        s = with_outcomes(Outcome("rows(student) == 0", "Бір. Екі. Үш.", "", None, None, None), LAST)
+        self.assertIn("длиннее 2 предложений", joined(s))
+
+    def test_answer_too_many_chars(self):
+        s = with_outcomes(Outcome("rows(student) == 0", "Ж" * 251, "", None, None, None), LAST)
+        self.assertIn("длиннее 250 символов", joined(s))
+
+    def test_answer_filler(self):
+        s = with_outcomes(Outcome("rows(student) == 0", "Сәлеметсіз бе. Жоқ.", "", None, None, None), LAST)
+        self.assertIn("вода в ответе", joined(s))
+
+    def test_placeholder_dots_are_not_sentence_ends(self):
+        s = with_outcomes(Outcome("rows(student) == 0", "{student.name}, {student.email} табылды.",
+                                  "", None, None, None), LAST)
+        self.assertEqual(check_scenario(s, QUERIES, set()), [])
+
+    def test_answer_none_skips_length_checks(self):
+        s = with_outcomes(Outcome("rows(student) == 0", None, "а. б. в. г.", None, "agent", None), LAST)
+        self.assertEqual(check_scenario(s, QUERIES, set()), [])
+
+    def test_real_email_in_examples(self):
+        s = replace(GOOD, examples=["куратор написал ivan@gmail.com"])
+        self.assertTrue(any("почта" in v for v in check_scenario(s, QUERIES, set())))
+
+    def test_real_email_in_answer_and_duty(self):
+        s = with_outcomes(Outcome("rows(student) == 0", "Жазыңыз: ivan@gmail.com.", "пиши +77011234567",
+                                  None, None, None), LAST)
+        text = joined(s)
+        self.assertIn("почта", text)
+        self.assertIn("телефон", text)
+
+    def test_example_com_allowed(self):
+        s = replace(GOOD, examples=["user1@example.com, +77000000009"])
+        self.assertEqual(check_scenario(s, QUERIES, set()), [])
+
+    def test_example_com_lookalike_rejected(self):
+        s = replace(GOOD, examples=["user@example.com.evil.kz", "+77000000091"])
+        self.assertIn("персональные данные", joined(s))
+
+    def test_input_alias_reserved(self):
+        steps = [Step("student-by-contact", "input", {})]
+        self.assertIn("alias input зарезервирован", joined(replace(GOOD, steps=steps)))
+
+
+def write(root: Path, rel: str, text: str) -> Path:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+YAML = """id: {id}
+title: Тест | труба
+area: lessons
+signs: ["белгі | бір", "признак два"]
+steps:
+  - query: student-by-contact
+    as: student
+outcomes:
+  - when: otherwise
+    fallback: agent
+"""
+
+
+class CheckTreeScenarioTests(unittest.TestCase):
+    def tree(self, *ids):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name) / "repo" / "kezekshi" / "references"
+        write(root, "queries/student-by-contact.sql",
+              "-- id: student-by-contact\n-- params: contact\nselect 1")
+        write(root, "scenarios/README.md", "# x\n")
+        write(root, "scenarios/write-tables.txt", "# шапка\n\n# ещё\n")
+        for sid in ids:
+            write(root, f"scenarios/lessons/{sid}.yaml", YAML.format(id=sid))
+        return root
+
+    def test_clean_tree_with_index(self):
+        root = self.tree("a-one", "b-two")
+        write_scenario_index(root)
+        self.assertEqual(check_tree(root), [])
+
+    def test_index_text_format(self):
+        root = self.tree("a-one")
+        write_scenario_index(root)
+        text = (root / "scenarios" / "INDEX.md").read_text(encoding="utf-8")
+        self.assertIn("| a-one | Тест \\| труба | белгі \\| бір; признак два |", text)
+
+    def test_index_missing(self):
+        root = self.tree("a-one")
+        self.assertTrue(any("scenarios/INDEX.md" in v for v in check_tree(root)))
+
+    def test_index_out_of_date(self):
+        root = self.tree("a-one")
+        write_scenario_index(root)
+        write(root, "scenarios/lessons/b-two.yaml", YAML.format(id="b-two"))
+        self.assertTrue(any("b-two" in v and "оглавлении" in v for v in check_tree(root)))
+
+    def test_index_orphan_row(self):
+        root = self.tree("a-one", "b-two")
+        write_scenario_index(root)
+        (root / "scenarios/lessons/b-two.yaml").unlink()
+        self.assertTrue(any("b-two" in v and "оглавлении" in v for v in check_tree(root)))
+
+    def test_index_row_stale(self):
+        root = self.tree("a-one")
+        write_scenario_index(root)
+        write(root, "scenarios/lessons/a-one.yaml", YAML.format(id="a-one").replace("Тест", "Новое"))
+        self.assertTrue(any("a-one" in v and "устарела" in v for v in check_tree(root)))
+
+    def test_load_error_is_a_violation_not_a_crash(self):
+        root = self.tree("a-one")
+        write(root, "scenarios/lessons/bad.yaml", "id: bad\ntitle: x\nzzz: 1\n")
+        violations = check_tree(root)
+        self.assertTrue(any("bad.yaml" in v and "неизвестный ключ" in v for v in violations))
+
+    def test_scenario_violations_reach_check_tree(self):
+        root = self.tree()
+        write(root, "scenarios/lessons/ghost.yaml", YAML.format(id="ghost").replace("student-by-contact", "nope"))
+        write_scenario_index(root)
+        self.assertTrue(any("запроса nope нет" in v for v in check_tree(root)))
+
+    def test_write_tables_comments_skipped(self):
+        root = self.tree("a-one")
+        write(root, "scenarios/write-tables.txt", "# шапка\n\ngroup_students\n")
+        s = YAML.format(id="a-one").replace(
+            "  - when: otherwise\n    fallback: agent\n",
+            "  - when: otherwise\n    risk: data\n    fallback: agent\n    fix:\n"
+            "      sql: \"BEGIN; UPDATE group_students SET a = 1 WHERE id = :id; COMMIT;\"\n"
+            "      tables: [group_students, users]\n"
+            "      precheck: student-by-contact\n      expected_rows: \"1\"\n"
+            "      verify: student-by-contact\n")
+        write(root, "scenarios/lessons/a-one.yaml", s)
+        write_scenario_index(root)
+        violations = check_tree(root)
+        self.assertTrue(any("таблица users не в write-tables.txt" in v for v in violations))
+        self.assertFalse(any("таблица group_students" in v for v in violations))
+
+    def test_duplicate_ids_across_areas(self):
+        root = self.tree("a-one")
+        write(root, "scenarios/pay/a-one.yaml", YAML.format(id="a-one").replace("area: lessons", "area: pay"))
+        write_scenario_index(root)
+        self.assertTrue(any("повторяется" in v for v in check_tree(root)))
+
+    def test_eval_scenarios_parameter_accepted(self):
+        root = self.tree("a-one")
+        write_scenario_index(root)
+        self.assertEqual(check_tree(root, eval_scenarios=root / "nowhere"), [])
+        self.assertEqual(check_tree(root, None), [])
+
+    def test_real_tree_clean(self):
+        real = Path(__file__).resolve().parent.parent / "references"
+        self.assertEqual(check_tree(real), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

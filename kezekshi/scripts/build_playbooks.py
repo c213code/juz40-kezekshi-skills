@@ -4,6 +4,7 @@
     build_playbooks.py <duty-cases.md> <kezekshi/references/playbooks>
     build_playbooks.py --index-only <kezekshi/references/playbooks>
     build_playbooks.py --force <duty-cases.md> <...>   перезаписать и файлы с ручными правками
+    build_playbooks.py --scenarios <kezekshi/references>   пересобрать scenarios/INDEX.md (нужен PyYAML)
 
 Текст случаев переносится без изменений: скрипт только раскладывает его по
 файлам, добавляет шапку и строит оглавление. Только стандартная библиотека.
@@ -215,6 +216,38 @@ def write_index(out: Path) -> None:
     (out / "INDEX.md").write_text("".join(parts), encoding="utf-8")
 
 
+SCENARIO_INDEX_HEAD = "| id | название | признаки |\n|---|---|---|\n"
+
+
+def _cell(text: str) -> str:
+    return " ".join(str(text).split()).replace("|", "\\|")
+
+
+def scenario_row(s) -> str:
+    """Строка оглавления сценария: `| <id> | <title> | <signs через «; »> |`."""
+    return f"| {s.id} | {_cell(s.title)} | {'; '.join(_cell(x) for x in s.signs)} |"
+
+
+def scenario_index_text(scenarios) -> str:
+    parts = [
+        "# Оглавление сценариев\n\n"
+        "Файл сценария: `<область>/<id>.yaml`.\n"
+        "Строится скриптом `scripts/build_playbooks.py --scenarios <references>`, руками не править.\n"
+    ]
+    for area in sorted({s.area for s in scenarios}):
+        rows = sorted((s for s in scenarios if s.area == area), key=lambda s: s.id)
+        parts.append(f"\n## {area}\n\n{SCENARIO_INDEX_HEAD}" + "".join(scenario_row(s) + "\n" for s in rows))
+    return "".join(parts)
+
+
+def write_scenario_index(root: Path) -> None:
+    """Пишет `<root>/scenarios/INDEX.md` по всем сценариям `<root>/scenarios/*/*.yaml`."""
+    from scenario import load_all  # PyYAML нужен только здесь
+
+    folder = Path(root) / "scenarios"
+    (folder / "INDEX.md").write_text(scenario_index_text(load_all(folder)), encoding="utf-8")
+
+
 def _build(source: Path, out: Path, force: bool):
     """Пишет дерево. Существующие файлы не трогает, если нет force: в них ручные правки."""
     parsed = parse(Path(source).read_text(encoding="utf-8"))
@@ -254,6 +287,10 @@ def build(source: Path, out: Path, force: bool = False) -> list:
 def main(argv) -> int:
     args = [a for a in argv[1:] if a != "--force"]
     force = "--force" in argv
+    if len(args) == 2 and args[0] == "--scenarios":
+        write_scenario_index(Path(args[1]))
+        print("scenario index rebuilt")
+        return 0
     if len(args) == 2 and args[0] == "--index-only":
         write_index(Path(args[1]))
         print("index rebuilt")

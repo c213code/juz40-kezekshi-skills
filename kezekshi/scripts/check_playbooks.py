@@ -18,7 +18,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from build_playbooks import FIELDS, has_field, read_front_matter  # noqa: E402
+from build_playbooks import (  # noqa: E402
+    FIELDS, SCENARIO_INDEX_HEAD, has_field, read_front_matter, scenario_row)
+from conditions import check_syntax  # noqa: E402
+from scenario import Scenario, ScenarioError, load as load_scenario  # noqa: E402
 
 AUXILIARY = {"pitfalls.md", "glossary.md", "INDEX.md"}
 FRONT_MATTER_KEYS = ("id", "section", "title", "seen")
@@ -307,12 +310,14 @@ def stale(root: Path, repos: Path) -> list:
     return found
 
 
-def check_text(name: str, text: str, queries=None) -> list:
+def check_text(name: str, text: str, queries=None, masked_ok: bool = False) -> list:
+    """`masked_ok`: заглушки `@example.com` и `+7700000000X` разрешены (документация сценариев)."""
     violations = []
     lines = text.splitlines()
+    personal = _scenario_personal_data if masked_ok else _personal_data
 
     for number, line in enumerate(lines, 1):
-        for kind in _personal_data(line):
+        for kind in personal(line):
             violations.append(f"{name}:{number}: персональные данные ({kind}), заменить заглушкой")
 
     def check_block(start, block, tag):
@@ -367,9 +372,198 @@ def check_text(name: str, text: str, queries=None) -> list:
             violations.append(f"{name}:1: нет поля «{field}»")
     return violations
 
+RISKS = {"money", "data", "mass"}
+FILL_FILTERS = {"date", "almaty"}
+_FILL_BRACES = re.compile(r"\{([^{}]*)\}")
+_FILL_BODY = re.compile(r"(\w+)\.(\w+)(?:\|(\w+))?")
+_PARAM_REF = re.compile(r"(\w+)\.(\w+)")
+_DDL = re.compile(r"\b(create|alter|drop|truncate|grant|revoke|copy)\b", re.IGNORECASE)
+# В сценариях разрешены обезличенные почты и телефоны; в плейбуках по-прежнему нельзя.
+_SAFE_EMAIL = re.compile(r"[\w.+-]+@example\.com(?![\w.-])")
+_SAFE_PHONE = re.compile(r"\+7700000000[\dX](?!\d)")
+_SCENARIO_ROW = re.compile(r"^\| ([\w-]+) \| ")
 
-def check_tree(root: Path) -> list:
+
+def read_write_tables(path: Path) -> set:
+    """Таблицы, которые разрешено менять через `fix`: непустые строки без `#`."""
+    if not Path(path).is_file():
+        return set()
+    lines = (l.strip() for l in Path(path).read_text(encoding="utf-8").splitlines())
+    return {l for l in lines if l and not l.startswith("#")}
+
+
+def _scenario_personal_data(text: str) -> list:
+    return _personal_data(_SAFE_PHONE.sub("", _SAFE_EMAIL.sub("", text)))
+
+
+def _reference_problem(ref: str, aliases: set, inputs: set):
+    """Описание ошибки в ссылке `input.<имя>` / `<alias>.<поле>` или None."""
+    m = _PARAM_REF.fullmatch(ref)
+    if not m:
+        return f"ссылка {ref!r} должна быть input.<имя> или <alias>.<поле>"
+    name = m.group(1)
+    if name == "input":
+        return None if m.group(2) in inputs else f"{ref}: вход не объявлен в inputs"
+    return None if name in aliases else f"{ref}: нет шага с as: {name} раньше"
+
+
+def _fill_problems(text: str, aliases: set, inputs: set) -> list:
+    problems = []
+    for body in _FILL_BRACES.findall(text):
+        m = _FILL_BODY.fullmatch(body)
+        if not m:
+            problems.append(f"подстановка {{{body}}}: нужен вид {{alias.поле}} или {{alias.поле|фильтр}}")
+            continue
+        name, field, flt = m.groups()
+        if name == "input":
+            if field not in inputs:
+                problems.append(f"подстановка {{{body}}}: вход input.{field} не объявлен в inputs")
+        elif name not in aliases:
+            problems.append(f"подстановка {{{body}}}: нет шага с as: {name}")
+        if flt is not None and flt not in FILL_FILTERS:
+            problems.append(f"подстановка {{{body}}}: фильтр {flt} неизвестен (есть {', '.join(sorted(FILL_FILTERS))})")
+    return problems
+
+
+def _answer_problems(answer: str) -> list:
+    problems = []
+    plain = _FILL_BRACES.sub("X", answer)  # точка внутри {alias.поле} не конец предложения
+    if len([s for s in _SENTENCE_END.split(plain) if s.strip()]) > MAX_CHAT_SENTENCES:
+        problems.append(f"ответ длиннее {MAX_CHAT_SENTENCES} предложений")
+    water = [w for w in CHAT_FILLER if w in answer.lower()]
+    if water:
+        problems.append(f"вода в ответе: {', '.join(water)}")
+    if len(answer) > MAX_CHAT_CHARS:
+        problems.append(f"ответ длиннее {MAX_CHAT_CHARS} символов ({len(answer)})")
+    return problems
+
+
+def _fix_problems(fix, query_ids: set, write_tables: set, aliases: set, inputs: set) -> list:
+    problems = []
+    for key, query in (("precheck", fix.precheck), ("verify", fix.verify)):
+        if query not in query_ids:
+            problems.append(f"fix.{key}: запроса {query} нет в references/queries")
+    for table in fix.tables:
+        if table not in write_tables:
+            problems.append(f"fix.tables: таблица {table} не в write-tables.txt")
+    for key, ref in fix.params.items():
+        issue = _reference_problem(ref, aliases, inputs)
+        if issue:
+            problems.append(f"fix.params.{key}: {issue}")
+    for issue in check_syntax(fix.expected_rows, aliases):
+        problems.append(f"fix.expected_rows: {issue}")
+    code = _SQL_LITERAL.sub("''", _SQL_COMMENT.sub("", fix.sql))
+    ddl = sorted({m.group(1).upper() for m in _DDL.finditer(code)})
+    if ddl:
+        problems.append(f"fix.sql: DDL и выгрузка запрещены ({', '.join(ddl)})")
+    problems.extend(f"fix.sql: {p}" for p in _write_sql_problems(fix.sql, True))
+    return problems
+
+
+def check_scenario(s: Scenario, query_ids: set, write_tables: set) -> list:
+    """Смысловые правила сценария v3; формат уже проверил `scenario.load`."""
+    name = f"scenarios/{s.area}/{s.id}.yaml"
+    out = []
+
+    def add(msg: str, where: str = "") -> None:
+        out.append(f"{name}:1: {where + ': ' if where else ''}{msg}")
+
+    inputs = {i.name for i in s.inputs}
+    aliases = {st.alias for st in s.steps}
+    if "input" in aliases:
+        add("alias input зарезервирован под входы")
+    earlier = set()
+    for i, step in enumerate(s.steps):
+        if step.query not in query_ids:
+            add(f"запроса {step.query} нет в references/queries", f"шаг {i}")
+        for key, ref in step.params.items():
+            issue = _reference_problem(ref, earlier, inputs)
+            if issue:
+                add(f"params.{key}: {issue}", f"шаг {i}")
+        earlier.add(step.alias)
+
+    last = len(s.outcomes) - 1
+    if s.outcomes[last].when != "otherwise":
+        add("последний исход должен быть otherwise (when: otherwise)")
+    for i, o in enumerate(s.outcomes):
+        where = f"исход {i}"
+        if i != last and re.search(r"\botherwise\b", o.when):
+            add("otherwise только последним исходом", where)
+        elif o.when != "otherwise":
+            for issue in check_syntax(o.when, aliases):
+                add(f"условие {o.when!r}: {issue}", where)
+        if o.fallback is None and o.answer is None:
+            add("нет ни answer, ни fallback", where)
+        if o.risk is not None and o.risk not in RISKS:
+            add(f"risk {o.risk} недопустим (есть {', '.join(sorted(RISKS))})", where)
+        if o.fix is not None:
+            if o.risk != "data":
+                add("fix требует risk: data", where)
+            for issue in _fix_problems(o.fix, query_ids, write_tables, aliases, inputs):
+                add(issue, where)
+        for field, text in (("answer", o.answer), ("duty", o.duty)):
+            if not text:
+                continue
+            for issue in _fill_problems(text, aliases, inputs):
+                add(f"{field}: {issue}", where)
+            for kind in _scenario_personal_data(text):
+                add(f"{field}: персональные данные ({kind}), заменить заглушкой", where)
+        if o.answer is not None:
+            for issue in _answer_problems(o.answer):
+                add(issue, where)
+    for i, example in enumerate(s.examples):
+        for kind in _scenario_personal_data(example):
+            add(f"персональные данные ({kind}), заменить заглушкой", f"examples[{i}]")
+    return out
+
+
+def _check_scenarios(root: Path, query_ids: set) -> list:
+    folder = root / "scenarios"
+    if not folder.is_dir():
+        return []
+    violations, loaded = [], []
+    write_tables = read_write_tables(folder / "write-tables.txt")
+    paths = sorted(folder.glob("*/*.yaml"))
+    for path in paths:
+        try:
+            loaded.append(load_scenario(path))
+        except ScenarioError as e:
+            violations.append(f"scenarios/{path.parent.name}/{e}")
+    seen = {}
+    for s in loaded:
+        if s.id in seen:
+            violations.append(f"scenarios/{s.area}/{s.id}.yaml:1: id {s.id} повторяется (уже есть в {seen[s.id]})")
+        seen.setdefault(s.id, s.area)
+        violations.extend(check_scenario(s, query_ids, write_tables))
+
+    index = folder / "INDEX.md"
+    if not paths and not index.exists():
+        return violations
+    if not index.exists():
+        violations.append("scenarios/INDEX.md:1: оглавления нет")
+        return violations
+    listed = {}
+    for line in index.read_text(encoding="utf-8").splitlines():
+        m = _SCENARIO_ROW.match(line)
+        if m and line != SCENARIO_INDEX_HEAD.splitlines()[0]:
+            listed[m.group(1)] = line
+    for s in loaded:
+        if s.id not in listed:
+            violations.append(f"scenarios/INDEX.md:1: сценарий {s.id} есть, а в оглавлении его нет")
+        elif listed[s.id] != scenario_row(s):
+            violations.append(f"scenarios/INDEX.md:1: строка сценария {s.id} устарела")
+    for orphan in sorted(set(listed) - {p.stem for p in paths}):
+        violations.append(f"scenarios/INDEX.md:1: в оглавлении есть {orphan}, а файла нет")
+    return violations
+
+
+def check_tree(root: Path, eval_scenarios: Path | None = None) -> list:
     root = Path(root)
+    if eval_scenarios is None:
+        parents = root.resolve().parents
+        candidate = parents[1] / "eval" / "scenarios" if len(parents) > 1 else None
+        eval_scenarios = candidate if candidate and candidate.is_dir() else None
+    # eval_scenarios: фикстуры прогона сценариев; их проверку добавит отдельная задача.
     violations = []
     playbooks = root / "playbooks"
     queries = set()
@@ -380,11 +574,13 @@ def check_tree(root: Path) -> list:
     for path in sorted(root.rglob("*.md")):
         relative = path.relative_to(root).as_posix()
         text = path.read_text(encoding="utf-8")
-        violations.extend(check_text(relative, text, queries))
+        violations.extend(check_text(relative, text, queries, masked_ok=relative.startswith("scenarios/")))
         if path.parent.parent == playbooks and not _is_auxiliary(path.name):
             section = read_front_matter(text).get("section")
             if section and section != path.parent.name:
                 violations.append(f"{relative}:1: section в шапке ({section}) не совпадает с папкой")
+
+    violations.extend(_check_scenarios(root, queries))
 
     if not playbooks.is_dir():
         return violations
