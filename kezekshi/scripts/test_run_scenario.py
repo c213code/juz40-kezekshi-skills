@@ -218,5 +218,124 @@ class FillTests(unittest.TestCase):
         self.assertIn("x.n", str(cm.exception))
 
 
+
+# ---------- CLI ----------
+
+import io  # noqa: E402
+import json  # noqa: E402
+import tempfile  # noqa: E402
+from contextlib import redirect_stderr, redirect_stdout  # noqa: E402
+
+from run_scenario import main  # noqa: E402
+
+CLI_YAML = """\
+id: cli-demo
+title: Демо сценарий
+area: demo
+signs: ["демо"]
+inputs:
+  contact: {from: text, kind: email_or_phone, required: true}
+steps:
+  - query: student-by-contact
+    as: student
+    params: {contact: input.contact}
+  - query: groups-student-memberships
+    as: groups
+    params: {student_id: student.id}
+outcomes:
+  - when: "rows(student) == 0"
+    answer: "Аккаунт табылмады."
+    duty: "ничего, отправь ответ"
+  - when: "rows(groups) == 0"
+    answer: "Топқа қосылмағансыз."
+    duty: "проверь оплату"
+    risk: money
+    fix:
+      sql: "UPDATE groups_students SET active = true WHERE student_id = :student_id"
+      params: {student_id: student.id}
+      tables: [groups_students]
+      precheck: groups-student-memberships
+      expected_rows: "rows(groups)"
+      verify: groups-student-memberships
+  - when: "rows(groups) == 1"
+    answer: "Бәрі дұрыс."
+    duty: "ничего, отправь ответ"
+  - when: otherwise
+    fallback: agent
+    duty: "разберись сам"
+"""
+
+
+class CliTest(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.dir = Path(self._td.name)
+        sc = self.dir / "root" / "scenarios" / "demo"
+        sc.mkdir(parents=True)
+        (sc / "cli-demo.yaml").write_text(CLI_YAML, encoding="utf-8")
+        self.root = str(self.dir / "root")
+        self.text = self.dir / "text.txt"
+        self.text.write_text("не видит урок, user1@example.com", encoding="utf-8")
+
+    def call(self, results, sid="cli-demo", text=None):
+        res = self.dir / "results.json"
+        res.write_text(json.dumps(results, ensure_ascii=False), encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        argv = [sid, "--text", str(text or self.text), "--results", str(res), "--root", self.root]
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_missing_first_query(self):
+        code, out, _ = self.call({})
+        self.assertEqual(code, 3)
+        self.assertEqual(out.strip(), 'нужен запрос: student-by-contact {"contact": "user1@example.com"}')
+
+    def test_missing_second_query(self):
+        code, out, _ = self.call({"student-by-contact": [{"id": "u1"}]})
+        self.assertEqual(code, 3)
+        self.assertEqual(out.strip(), 'нужен запрос: groups-student-memberships {"student_id": "u1"}')
+
+    def test_complete_format(self):
+        code, out, _ = self.call({"student-by-contact": [{"id": "u1"}],
+                                  "groups-student-memberships": [{"g": 1}]})
+        self.assertEqual(code, 0)
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "**Ответ в чат**")
+        self.assertIn("Бәрі дұрыс.", out)
+        self.assertIn("**Тебе:** ничего, отправь ответ", out)
+        self.assertIn("**Причина:** Демо сценарий, исход 2", out)
+
+    def test_risk_and_fix_params(self):
+        code, out, _ = self.call({"student-by-contact": [{"id": "u1"}],
+                                  "groups-student-memberships": []})
+        self.assertEqual(code, 0)
+        self.assertIn("**Тебе:** [risk: money] проверь оплату", out)
+        block = out.split("```json")[1].split("```")[0]
+        self.assertEqual(json.loads(block), {"student_id": "u1", "expected_rows": 0})
+
+    def test_fallback_exit_4(self):
+        code, out, _ = self.call({"student-by-contact": [{"id": "u1"}],
+                                  "groups-student-memberships": [{"g": 1}, {"g": 2}]})
+        self.assertEqual(code, 4)
+        self.assertEqual(out.splitlines()[0], "**Ответ в чат**")
+        self.assertIn("Сценарий не покрывает", out)
+        self.assertIn("**Тебе:** разберись сам", out)
+
+    def test_missing_contact(self):
+        t = self.dir / "empty.txt"
+        t.write_text("не видит урок", encoding="utf-8")
+        code, out, _ = self.call({}, text=t)
+        self.assertEqual(code, 0)
+        self.assertIn(MISSING_CONTACT, out)
+
+    def test_unknown_id(self):
+        code, out, err = self.call({}, sid="no-such")
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("no-such", err)
+
+
 if __name__ == "__main__":
     unittest.main()

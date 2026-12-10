@@ -7,14 +7,18 @@
 """
 from __future__ import annotations
 
+import argparse
+import json
 import re
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Callable
 
 from conditions import ConditionError, evaluate
 from inputs import extract
-from scenario import Scenario
+from scenario import Scenario, load
 
 Executor = Callable[[str, dict[str, str]], list[dict]]
 
@@ -165,3 +169,75 @@ def run(s: Scenario, text: str, execute: Executor) -> Result:
         return agent(str(e), results)
     except Exception as e:  # исполнитель: любая ошибка -> дежурный, а не падение
         return agent(f"ошибка исполнителя: {type(e).__name__}: {e}", results)
+
+
+# ---------- CLI ----------
+
+EXIT_UNKNOWN = 2
+EXIT_NEED_QUERY = 3
+EXIT_FALLBACK = 4
+
+
+class _MissingResult(Exception):
+    """В results.json нет строк для запроса (внутренний сигнал CLI)."""
+
+
+def _format(s: Scenario, r: Result) -> str:
+    """Ответ в формате скилла: «Ответ в чат» / «Тебе» / «Причина»."""
+    lines = ["**Ответ в чат**"]
+    if r.fallback:
+        lines.append(f"Сценарий не покрывает этот случай: {r.reason}")
+    else:
+        lines.append(r.answer or "")
+    if r.outcome is None and not r.fallback:
+        # нет контакта: просить автора, дежурному делать нечего
+        lines.append("**Тебе:** жди логин от автора")
+        lines.append(f"**Причина:** {s.title}, {r.reason}")
+        return "\n".join(lines)
+    base = r.duty or "продолжай по плейбукам"
+    duty = f"[risk: {r.risk}] {base}" if r.risk else base
+    lines.append(f"**Тебе:** {duty}")
+    if r.fix_params:
+        lines.append("```json")
+        lines.append(json.dumps(r.fix_params, ensure_ascii=False, sort_keys=True, indent=2))
+        lines.append("```")
+    where = f"исход {r.outcome}" if r.outcome is not None else "без исхода"
+    lines.append(f"**Причина:** {s.title}, {where}")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Прогон сценария v3 по результатам запросов")
+    ap.add_argument("id")
+    ap.add_argument("--text", required=True, help="файл с текстом обращения")
+    ap.add_argument("--results", required=True, help="results.json: id запроса -> строки")
+    ap.add_argument("--root", default=str(Path(__file__).resolve().parent.parent / "references"))
+    args = ap.parse_args(argv)
+
+    matches = sorted(Path(args.root).glob(f"scenarios/*/{args.id}.yaml"))
+    if not matches:
+        print(f"сценарий не найден: {args.id}", file=sys.stderr)
+        return EXIT_UNKNOWN
+    s = load(matches[0])
+    text = Path(args.text).read_text(encoding="utf-8")
+    data = json.loads(Path(args.results).read_text(encoding="utf-8"))
+
+    missing: list[tuple[str, dict]] = []
+
+    def execute(query: str, params: dict[str, str]) -> list[dict]:
+        if query not in data:
+            missing.append((query, params))
+            raise _MissingResult(query)
+        return data[query]
+
+    r = run(s, text, execute)
+    if missing:
+        query, params = missing[0]
+        print(f"нужен запрос: {query} {json.dumps(params, ensure_ascii=False, sort_keys=True)}")
+        return EXIT_NEED_QUERY
+    print(_format(s, r))
+    return EXIT_FALLBACK if r.fallback else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
