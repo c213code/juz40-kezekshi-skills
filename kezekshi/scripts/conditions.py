@@ -31,7 +31,7 @@ class ConditionError(Exception):
 def _parse(expr: str) -> ast.Expression:
     try:
         return ast.parse(expr.strip(), mode="eval")
-    except (SyntaxError, ValueError) as e:
+    except (SyntaxError, ValueError, RecursionError, MemoryError) as e:
         raise ConditionError(f"не разобрать условие «{expr}»: {e}") from e
 
 
@@ -107,7 +107,10 @@ def check_syntax(expr: str, aliases: set[str]) -> list[str]:
     except ConditionError as e:
         return [str(e)]
     out: list[str] = []
-    _problems(tree, aliases, out)
+    try:
+        _problems(tree, aliases, out)
+    except RecursionError:
+        return ["слишком глубокое выражение"]
     return out
 
 
@@ -149,6 +152,9 @@ def _eval(node: ast.AST, results: dict[str, list[dict]]):
     if name == "rows":
         return len(rows)
     field, value = node.args[1].value, node.args[2].value
+    if rows and field not in rows[0]:
+        alias = node.args[0].id
+        raise ConditionError(f"в результате {alias} нет поля {alias}.{field}")
     matched = sum(1 for r in rows if field in r and r[field] == value)
     return matched if name == "count" else matched > 0
 
@@ -157,7 +163,10 @@ def evaluate(expr: str, results: dict[str, list[dict]]) -> bool | int:
     """Вычисляет условие над результатами шагов (алиас -> список строк)."""
     tree = _parse(expr)
     problems: list[str] = []
-    _problems(tree, set(results), problems)
-    if problems:
-        raise ConditionError("; ".join(problems))
-    return _eval(tree.body, results)
+    try:
+        _problems(tree, set(results), problems)
+        if problems:
+            raise ConditionError("; ".join(problems))
+        return _eval(tree.body, results)
+    except RecursionError as e:
+        raise ConditionError("слишком глубокое выражение") from e

@@ -65,6 +65,19 @@ class EvaluateTest(unittest.TestCase):
         with self.assertRaisesRegex(ConditionError, "groups"):
             evaluate("first(groups).id == 'g'", R)
 
+    def test_count_any_row_missing_field_raises(self):
+        for expr in ('count(pays, "state", "X")', 'any_row(pays, "state", "X")'):
+            with self.assertRaisesRegex(ConditionError, r"pays\.state", msg=expr):
+                evaluate(expr, R)
+
+    def test_count_on_empty_result_is_zero(self):
+        self.assertEqual(evaluate('count(groups, "state", "X")', R), 0)
+        self.assertFalse(evaluate('any_row(groups, "state", "X")', R))
+
+    def test_deep_expression_raises_condition_error(self):
+        with self.assertRaises(ConditionError):
+            evaluate("not " * 3000 + "True", R)
+
 
 class CheckSyntaxTest(unittest.TestCase):
     def test_unknown_alias(self):
@@ -74,6 +87,9 @@ class CheckSyntaxTest(unittest.TestCase):
     def test_ok(self):
         self.assertEqual(check_syntax("otherwise", {"student"}), [])
         self.assertEqual(check_syntax("rows(student) == 0 or first(student).deleted", {"student"}), [])
+
+    def test_deep_expression(self):
+        self.assertTrue(check_syntax("not " * 3000 + "True", {"student"}))
 
     def test_forbidden_construct(self):
         self.assertTrue(check_syntax("__import__('os')", {"student"}))
