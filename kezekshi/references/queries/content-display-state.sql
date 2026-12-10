@@ -11,12 +11,13 @@
 --             самая частая версия за 7 дней, ниже ли версия ученика, открывал ли он приложение за 30 дней.
 -- логика: урок ученика — вариант, если он есть (progresses.varianted_lesson_id), иначе сам урок; вопросы урока —
 --         lesson_questions, а не quiz_questions.quiz_lesson_id; ответы — test_quiz_answers.test_quiz_question_id.
---         Прогресс ищется по student_id (индекс idx_progresses_student_course). juz40, origin/master.
+--         Прогресс ищется по student_id через частичный индекс idx_progresses_student_course (WHERE deleted IS FALSE):
+--         условие пишется ровно `p.deleted is false`, `not p.deleted` под предикат индекса не подходит. juz40, origin/master.
 -- время: окна считаются от now() в UTC
 with t as (
     select distinct coalesce(p.varianted_lesson_id, p.lesson_id) as lesson_id
       from progresses p
-     where p.student_id = :student_id and not p.deleted
+     where p.student_id = :student_id and p.deleted is false
        and p.updated_at >= (now() at time zone 'utc') - interval '14 days'
 ),
 mc as (

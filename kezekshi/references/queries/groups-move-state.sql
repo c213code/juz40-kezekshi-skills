@@ -58,7 +58,7 @@ del as (
                      where x.user_id = :student_id and x.excluded_from_group_time is null
                     union
                     select p.group_id from progresses p
-                     where p.student_id = :student_id and not p.deleted and p.group_id is not null)
+                     where p.student_id = :student_id and p.deleted is false and p.group_id is not null)
        and not exists (select 1 from live where live.stream_id = g.stream_id)
 ),
 lost as (

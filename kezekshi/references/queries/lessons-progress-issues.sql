@@ -19,7 +19,7 @@ with p as (
            l.name, l.lesson_type, l.rating_task_type, l.with_deadline, l.deadline
       from progresses p
       join lessons l on l.id = p.lesson_id
-     where p.student_id = :student_id and not p.deleted
+     where p.student_id = :student_id and p.deleted is false
        and (p.updated_at >= (now() at time zone 'utc') - interval '30 days'
             or l.deadline >= (now() at time zone 'utc') - interval '30 days')
 ),

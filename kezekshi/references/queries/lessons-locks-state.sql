@@ -67,10 +67,10 @@ gate as (
                          join lessons lm on lm.id = pm.lesson_id
                          join themes tm on tm.id = lm.theme_id
                         where pm.student_id = :student_id and pm.group_id = ag.group_id
-                          and not pm.deleted and pm.status <> 'CREATED' and tm.month = cur.prev_month))
+                          and pm.deleted is false and pm.status <> 'CREATED' and tm.month = cur.prev_month))
        and not exists (select 1 from progresses p
                         where p.lesson_id = l.id and p.student_id = :student_id and p.group_id = ag.group_id
-                          and coalesce(p.is_total_result, true) and not p.deleted and p.status = 'SUCCESS')
+                          and coalesce(p.is_total_result, true) and p.deleted is false and p.status = 'SUCCESS')
        and (now() at time zone 'utc')
            < ((cur.first_date + ((2 - cast(extract(isodow from cur.first_date) as integer) + 7) % 7) + time '22:00')
                  at time zone 'Asia/Almaty') at time zone 'UTC'
@@ -87,7 +87,7 @@ theory as (
       join lessons l on l.theme_id = t.id and not l.deleted and l.is_published and l.parent_id is null
                     and l.rating_task_type = 'TEORIYALYK_TAPSYRMA'
       left join progresses p on p.lesson_id = l.id and p.student_id = :student_id and p.group_id = ag.group_id
-                            and p.is_total_result and not p.deleted
+                            and p.is_total_result and p.deleted is false
      where ag.twg and (p.status is null or p.status = 'CREATED')
 ),
 nxt as (
@@ -103,7 +103,7 @@ ps as (
     select p.id, l.name
       from progresses p
       join lessons l on l.id = p.lesson_id
-     where p.student_id = :student_id and not p.deleted and l.lesson_type = 'INTERACTIVE'
+     where p.student_id = :student_id and p.deleted is false and l.lesson_type = 'INTERACTIVE'
        and p.status = 'SUCCESS' and p.score = 0
        and p.updated_at >= (now() at time zone 'utc') - interval '30 days'
 )

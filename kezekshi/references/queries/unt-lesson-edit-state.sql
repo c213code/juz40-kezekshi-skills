@@ -28,9 +28,9 @@ k as (  -- исходный урок и его кураторские или п�
 select l.name as lesson, l.lesson_type, l.is_variant,
        (select count(*) from lessons v where v.original_lesson_id = l.main_id and not v.deleted) as variants,
        m.is_published as published,
-       (select count(*) from progresses p where p.lesson_id in (select k.id from k) and not p.deleted) as attempts,
+       (select count(*) from progresses p where p.lesson_id in (select k.id from k) and p.deleted is false) as attempts,
        (select count(*) from progresses p
-         where p.lesson_id in (select k.id from k) and not p.deleted and p.status = 'SUCCESS') as finished,
+         where p.lesson_id in (select k.id from k) and p.deleted is false and p.status = 'SUCCESS') as finished,
        (select count(*) from lesson_questions lq where lq.lesson_id = l.id and not lq.deleted) as questions,
        m.is_equal_question_weight as equal_weight, m.max_score
   from l
