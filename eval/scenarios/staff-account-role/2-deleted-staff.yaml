@@ -3,8 +3,8 @@ results:
   accounts-by-contact-all:
   - id: s1
     username: a@example.com
-    firstname: Тест
-    lastname: Тестов
+    firstname: Оқушы
+    lastname: Тест
     phone_number: '+77000000001'
     roles:
     - CURATOR

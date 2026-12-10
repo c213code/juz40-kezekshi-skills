@@ -47,7 +47,7 @@ def write(root: Path, sid: str, name: str, body: str) -> Path:
 
 NO_ACCOUNT = 'text: "a@example.com сабақ ашылмай тұр"\nresults: {student-by-contact: []}\nexpect: {outcome: 0}\n'
 ONE_ACCOUNT = ('text: "a@example.com сабақ ашылмай тұр"\n'
-               'results: {student-by-contact: [{name: Аружан}]}\nexpect: {outcome: 1}\n')
+               'results: {student-by-contact: [{name: Оқушы Тест}]}\nexpect: {outcome: 1}\n')
 
 
 class MissingFixturesTests(unittest.TestCase):
@@ -111,7 +111,7 @@ class LoadFixtureTests(unittest.TestCase):
     def test_valid(self):
         f = self.load(ONE_ACCOUNT)
         self.assertEqual(f.expect, {"outcome": 1})
-        self.assertEqual(f.results["student-by-contact"], [{"name": "Аружан"}])
+        self.assertEqual(f.results["student-by-contact"], [{"name": "Оқушы Тест"}])
 
 
 class RunFixturesTests(unittest.TestCase):

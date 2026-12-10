@@ -7,7 +7,7 @@
 ```yaml
 text: "a@example.com сабақ ашылмай тұр"   # обезличенный текст обращения
 results:                                  # id запроса -> строки, как вернула бы база
-  student-by-contact: [{id: 1, name: Аружан}]
+  student-by-contact: [{id: 1, name: Оқушы Тест}]
   groups-student-memberships: []
 expect: {outcome: 1}                      # ровно один из трёх вариантов ниже
 ```
