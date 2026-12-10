@@ -1,0 +1,6 @@
+text: b@example.com осы оқушы төлеген, қай аккаунтқа түскенін табыңыз
+results:
+  student-by-contact: []
+  payments-by-contact: []
+expect:
+  outcome: 3

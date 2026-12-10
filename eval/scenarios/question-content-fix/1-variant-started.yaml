@@ -1,0 +1,16 @@
+text: 11111111-2222-3333-4444-555555555555 2-нұсқа 17-сұрақ жауабын өзгерту керек,
+  оқушылар бастап қойған
+results:
+  unt-lesson-edit-state:
+  - lesson: 2-НҰСҚА
+    lesson_type: QUIZ
+    is_variant: true
+    variants: 3
+    published: true
+    attempts: 4
+    finished: 0
+    questions: 20
+    equal_weight: true
+    max_score: 20
+expect:
+  outcome: 1

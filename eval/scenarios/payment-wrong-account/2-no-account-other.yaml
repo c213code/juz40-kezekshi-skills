@@ -1,0 +1,13 @@
+text: b@example.com пфдан тоефл шықпай тұр, төлем жасады
+results:
+  student-by-contact: []
+  payments-by-contact:
+  - paid_at: '2026-11-28T12:03:00'
+    amount: 38500
+    kaspi_order: —
+    account: other@example.com
+    own: false
+    streams: TOEFL ITP ҚАРАША
+    account_studies: true
+expect:
+  outcome: 2

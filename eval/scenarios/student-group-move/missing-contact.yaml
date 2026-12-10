@@ -1,0 +1,4 @@
+text: Сулейменов деген кураторда болған, қазір табылмай тұр
+results: {}
+expect:
+  missing_contact: true

@@ -1,0 +1,37 @@
+text: a@example.com ата-ана офертаға қол қоя алмай отыр
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: p1
+    created_at: '2026-09-01T10:00:00'
+  parents-offer-state:
+  - parent_linked: false
+    parent_login: null
+    signed: false
+    signed_at: null
+    manual: null
+    signed_old: false
+    attempts_3d: 0
+    last_status: null
+    last_code: null
+    last_at: null
+    last_iin_valid: null
+    last_egov: null
+    iin_mismatch_3d: 0
+    sig_mismatch_3d: 0
+  parents-offer-failures:
+  - signed_parents: 120
+    failed_no_code_parents: 14
+    failed_with_code_parents: 3
+    codes: SIGNER_IIN_MISMATCH
+    last_signed_almaty: '2026-12-10T15:40:00'
+expect:
+  outcome: 2

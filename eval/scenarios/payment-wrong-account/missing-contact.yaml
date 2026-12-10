@@ -1,0 +1,4 @@
+text: осы чекті қай оқушы жасағанын анықтап бере аласыздар ма
+results: {}
+expect:
+  missing_contact: true
