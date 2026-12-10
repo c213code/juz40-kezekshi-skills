@@ -11,18 +11,18 @@ results:
     deleted: false
     is_soft_registration: false
     parent_id: null
-    created_at: '2026-09-01T10:00:00'
+    created_at: '2026-11-16T10:00:00'
   - id: s2
     username: A@example.com
     firstname: Тест
     lastname: Тестов
-    phone_number: '+77000000001'
+    phone_number: '+77000000002'
     roles:
     - CURATOR
     deleted: false
     is_soft_registration: false
     parent_id: null
-    created_at: '2026-09-01T10:00:00'
+    created_at: '2026-11-16T10:00:00'
   accounts-staff-state:
   - deleted: false
     has_password: true

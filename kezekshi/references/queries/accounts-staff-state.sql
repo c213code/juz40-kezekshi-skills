@@ -25,7 +25,7 @@ select u.deleted,
                          when 'MANAGER' then 'Менеджер' when 'INTERNAL_MANAGER' then 'Ішкі менеджер'
                          when 'STUDENT' then 'Оқушы' when 'PARENT' then 'Ата-ана'
                          when 'CAREER_ADVISOR' then 'Профориентолог' when 'STORY_AUTHOR' then 'Сторис авторы'
-                         else r end
+                         else lower(r) end
              from unnest(u.roles) r), ', ') as roles_kk,
        'ADMIN' = any(u.roles) as is_admin,
        'STUDENT' = any(u.roles) as is_student,

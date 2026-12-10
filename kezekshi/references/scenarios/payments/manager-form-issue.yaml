@@ -31,7 +31,7 @@ outcomes:
     risk: money
   - when: "'MANAGER' in first(student).roles or 'INTERNAL_MANAGER' in first(student).roles"
     fallback: agent
-    duty: "это почта менеджера (часто «менеджер аты шықпай тұр»): список менеджеров формы фильтруется по статусу (FIRED не показывается) и по месяцу — months.external_manager_ids (UserAppService.getManagersDto); проверь, добавлен ли менеджер в текущий месяц"
+    duty: "это почта менеджера: список менеджеров формы фильтруется по статусу (FIRED не показывается) и по месяцу — months.external_manager_ids (UserAppService.getManagersDto); проверь, добавлен ли менеджер в текущий месяц"
   - when: "'STUDENT' not in first(student).roles"
     answer: "Бұл аккаунтта оқушы рөлі жоқ, сондықтан төлем формасы оны оқушы ретінде таппайды. Оқу үшін бөлек оқушы аккаунтын ашқан дұрыс, осы аккаунтқа сілтеме керек болса, жазыңыз."
     duty: "«Төлемді түзету» и корзина требуют роль STUDENT (requireStudent: «Выбранный аккаунт — не ученик»). Добавлять STUDENT сотруднику — только по решению и без замены ролей (2-12, array_append); в похожем случае владелец обошёлся без смены роли"
