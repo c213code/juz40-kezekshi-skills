@@ -1,4 +1,4 @@
-text: a@example.com тапсырмаларды жасап жүр, бірақ жұлдызы 0 көрсетіп тұр
+text: a@example.com тапсырмаларды жасаса да, жұлдызы жанбай тұр
 results:
   student-by-contact:
   - id: s1
@@ -16,9 +16,9 @@ results:
   - current_streak: 20
     longest_streak: 20
     streak_zero_reason: null
-    last_closed_date: '2026-12-05'
+    last_closed_date: '2026-12-09'
     today: '2026-12-10'
-    today_closed: false
+    today_closed: true
     gap_from: null
     gap_to: null
     gap_days: null
@@ -44,14 +44,14 @@ results:
     cur_streak: 20
     back_stop_date: null
     back_stop_recent: false
-    last_closed_date: '2026-12-05'
-    shown_streak: 0
-    counter_live: false
-    live_after_waive: false
-    chain_if_waived: 0
+    last_closed_date: '2026-12-09'
+    shown_streak: 20
+    counter_live: true
+    live_after_waive: true
+    chain_if_waived: 20
     waiver_rows: 0
     day_rows: 0
     streak_rows: 0
     total: 0
 expect:
-  outcome: 13
+  outcome: 10
