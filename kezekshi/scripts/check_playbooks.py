@@ -377,7 +377,11 @@ FILL_FILTERS = {"date", "almaty"}
 _FILL_BRACES = re.compile(r"\{([^{}]*)\}")
 _FILL_BODY = re.compile(r"(\w+)\.(\w+)(?:\|(\w+))?")
 _PARAM_REF = re.compile(r"(\w+)\.(\w+)")
-_DDL = re.compile(r"\b(create|alter|drop|truncate|grant|revoke|copy)\b", re.IGNORECASE)
+_FIX_REJECT = re.compile(r"\$|/\*|\*/|\\|\"|(?<!\w)[eE]'")
+_FIX_STATEMENT = re.compile(
+    r"(?:update\s+(?:public\.)?([a-z_]\w*)\b|delete\s+from\s+(?:public\.)?([a-z_]\w*)\b"
+    r"|insert\s+into\s+(?:public\.)?([a-z_]\w*)\b)", re.IGNORECASE)
+_FIX_FORBIDDEN = re.compile(r"\b(execute|set_config|dblink)\b|\bpg_\w+\s*\(", re.IGNORECASE)
 # В сценариях разрешены обезличенные почты и телефоны; в плейбуках по-прежнему нельзя.
 _SAFE_EMAIL = re.compile(r"[\w.+-]+@example\.com(?![\w.-])")
 _SAFE_PHONE = re.compile(r"\+7700000000[\dX](?!\d)")
@@ -438,25 +442,87 @@ def _answer_problems(answer: str) -> list:
     return problems
 
 
+def _fix_statements(sql: str):
+    """Один проход: литералы '…' и комментарии -- обезвреживаются, режем по `;`. -> (операторы, ошибка)."""
+    statements, current, i, n = [], [], 0, len(sql)
+    while i < n:
+        c = sql[i]
+        if c == "'":
+            i += 1
+            while True:
+                if i >= n:
+                    return statements, "незакрытая строка в кавычках"
+                if sql[i] == "'":
+                    if sql[i + 1:i + 2] == "'":
+                        i += 2
+                        continue
+                    break
+                i += 1
+            current.append("''")
+        elif sql.startswith("--", i):
+            while i < n and sql[i] != "\n":
+                i += 1
+            continue
+        elif c == ";":
+            statements.append("".join(current).strip())
+            current = []
+        else:
+            current.append(c)
+        i += 1
+    statements.append("".join(current).strip())
+    return [s for s in statements if s], None
+
+
+def _fix_sql_problems(sql: str, tables: list, write_tables: set) -> list:
+    """Белый список для fix.sql: BEGIN; UPDATE/DELETE/INSERT по таблицам из fix.tables; COMMIT."""
+    if _FIX_REJECT.search(sql):
+        return ["fix.sql: нельзя $, /* */, обратную косую, двойные кавычки и E-строки"]
+    statements, error = _fix_statements(sql)
+    if error:
+        return [f"fix.sql: {error}"]
+    problems = []
+    if len(statements) < 3 or statements[0].upper() != "BEGIN" or statements[-1].upper() != "COMMIT":
+        problems.append("fix.sql: вне транзакции: первым BEGIN, последним COMMIT и хотя бы один оператор между ними")
+    targets = set()
+    last = len(statements) - 1
+    for i, st in enumerate(statements):
+        if (i == 0 and st.upper() == "BEGIN") or (i == last and st.upper() == "COMMIT"):
+            continue
+        m = _FIX_STATEMENT.match(st)
+        if not m:
+            problems.append(f"fix.sql: оператор не разрешён: {st[:40]!r} (можно UPDATE, DELETE FROM, INSERT INTO)")
+            continue
+        targets.add(next(g for g in m.groups() if g).lower())
+        if not st.upper().startswith("INSERT") and not _WHERE.search(st):
+            problems.append(f"fix.sql: UPDATE или DELETE без WHERE: {st[:40]!r}")
+        if _FIX_FORBIDDEN.search(st):
+            problems.append(f"fix.sql: запрещено EXECUTE, set_config, dblink и pg_*(): {st[:40]!r}")
+    for st in statements:
+        if _FIX_FORBIDDEN.search(st) and not _FIX_STATEMENT.match(st):
+            problems.append(f"fix.sql: запрещено EXECUTE, set_config, dblink и pg_*(): {st[:40]!r}")
+    declared = {x.lower() for x in tables}
+    if not declared:
+        problems.append("fix.tables пуст: перечисли таблицы, которые меняет fix.sql")
+    for table in sorted(targets - declared):
+        problems.append(f"fix.sql пишет в таблицу {table}, а её нет в fix.tables")
+    for table in tables:
+        if table not in write_tables:
+            problems.append(f"fix.tables: таблица {table} не в write-tables.txt")
+    return problems
+
+
 def _fix_problems(fix, query_ids: set, write_tables: set, aliases: set, inputs: set) -> list:
     problems = []
     for key, query in (("precheck", fix.precheck), ("verify", fix.verify)):
         if query not in query_ids:
             problems.append(f"fix.{key}: запроса {query} нет в references/queries")
-    for table in fix.tables:
-        if table not in write_tables:
-            problems.append(f"fix.tables: таблица {table} не в write-tables.txt")
     for key, ref in fix.params.items():
         issue = _reference_problem(ref, aliases, inputs)
         if issue:
             problems.append(f"fix.params.{key}: {issue}")
     for issue in check_syntax(fix.expected_rows, aliases):
         problems.append(f"fix.expected_rows: {issue}")
-    code = _SQL_LITERAL.sub("''", _SQL_COMMENT.sub("", fix.sql))
-    ddl = sorted({m.group(1).upper() for m in _DDL.finditer(code)})
-    if ddl:
-        problems.append(f"fix.sql: DDL и выгрузка запрещены ({', '.join(ddl)})")
-    problems.extend(f"fix.sql: {p}" for p in _write_sql_problems(fix.sql, True))
+    problems.extend(_fix_sql_problems(fix.sql, fix.tables, write_tables))
     return problems
 
 

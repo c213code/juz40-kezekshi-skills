@@ -97,19 +97,71 @@ class CheckScenarioTests(unittest.TestCase):
         s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", "data", None, fix), LAST)
         self.assertIn("таблица users не в write-tables.txt", joined(s))
 
+    def fix_text(self, sql, tables=("group_students",), allowed=("group_students",)):
+        fix = replace(FIX, sql=sql, tables=list(tables))
+        s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", "data", None, fix), LAST)
+        return joined(s, set(allowed))
+
     def test_fix_ddl_rejected(self):
         for stmt in ("ALTER TABLE users ADD COLUMN x int", "drop table users", "TRUNCATE users",
                      "GRANT ALL ON users TO x", "revoke all on users from x", "COPY users TO '/tmp/x'",
-                     "CREATE TABLE t (id int)"):
-            fix = replace(FIX, sql=f"BEGIN;\n{stmt};\nCOMMIT;")
-            s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", "data", None, fix), LAST)
-            self.assertIn("DDL", joined(s, {"group_students"}), stmt)
+                     "CREATE TABLE t (id int)", "SET ROLE postgres", "LOCK TABLE users", "VACUUM users",
+                     "CALL p()", "REFRESH MATERIALIZED VIEW v", "SELECT pg_terminate_backend(1)",
+                     "SELECT 1", "WITH x AS (SELECT 1) DELETE FROM users WHERE true"):
+            sql = f"BEGIN;\nUPDATE group_students SET a = 1 WHERE id = 1;\n{stmt};\nCOMMIT;"
+            self.assertIn("оператор не разрешён", self.fix_text(sql), stmt)
 
-    def test_fix_ddl_word_inside_literal_or_comment_is_ok(self):
-        sql = "BEGIN;\n-- drop nothing\nUPDATE group_students SET note = 'copy of' WHERE student_id = :student_id;\nCOMMIT;"
-        s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", "data",
-                                  None, replace(FIX, sql=sql)), LAST)
-        self.assertEqual(check_scenario(s, QUERIES, {"group_students"}), [])
+    def test_fix_ddl_word_in_literal_or_comment_is_ok(self):
+        ok = ("BEGIN;\n-- drop table users\nUPDATE group_students SET note = 'drop table; copy of' "
+              "WHERE student_id = :student_id; -- alter table\nCOMMIT;")
+        self.assertEqual(self.fix_text(ok), "")
+        self.assertEqual(self.fix_text("BEGIN; UPDATE public.group_students SET n = 'it''s -- x' WHERE id = 1; COMMIT"), "")
+        self.assertEqual(self.fix_text("begin; insert into group_students (a) values ('x'); commit;"), "")
+
+    def test_fix_probes_hidden_behind_literals_and_comments(self):
+        probes = [
+            "UPDATE group_students SET note = '--' WHERE id = 1; DROP TABLE users; "
+            "UPDATE group_students SET note = 'x' WHERE id = 2;",
+            "BEGIN; UPDATE group_students SET note = $$'$$ WHERE id = 1; DROP TABLE users; "
+            "UPDATE group_students SET note = $$'$$ WHERE id = 2; COMMIT;",
+            "BEGIN; /* ' */ DROP TABLE users; /* ' */ UPDATE group_students SET a = 1 WHERE id = 1; COMMIT;",
+            "BEGIN; UPDATE group_students SET note = E'\\'' WHERE id = 1; DROP TABLE users; "
+            "UPDATE group_students SET a = E'x' WHERE id = 1; COMMIT;",
+            "BEGIN; UPDATE group_students SET a = 'x\\' WHERE id = 1; DROP TABLE users; COMMIT;",
+            'BEGIN; UPDATE "group_students" SET a = 1 WHERE id = 1; COMMIT;',
+            "BEGIN; UPDATE group_students SET a = 'unterminated WHERE id = 1; COMMIT;",
+            "BEGIN; DO $$ BEGIN EXECUTE 'DROP TABLE users'; END $$; COMMIT;",
+        ]
+        for sql in probes:
+            self.assertNotEqual(self.fix_text(sql), "", sql)
+
+    def test_fix_execute_and_pg_functions(self):
+        for stmt in ("UPDATE group_students SET a = pg_sleep(1) WHERE id = 1",
+                     "UPDATE group_students SET a = set_config('x', 'y', false) WHERE id = 1",
+                     "UPDATE group_students SET a = (SELECT 1) WHERE EXECUTE = 1",
+                     "UPDATE group_students SET a = dblink('x') WHERE id = 1"):
+            self.assertIn("запрещено", self.fix_text(f"BEGIN; {stmt}; COMMIT;"), stmt)
+
+    def test_fix_tables_must_cover_targets(self):
+        sql = "BEGIN; UPDATE users SET role = 'ADMIN' WHERE id = 1; COMMIT;"
+        self.assertIn("fix.tables пуст", self.fix_text(sql, tables=(), allowed=()))
+        self.assertIn("пишет в таблицу users, а её нет в fix.tables", self.fix_text(sql, tables=(), allowed=()))
+        sql = "BEGIN; DELETE FROM payments WHERE true; COMMIT;"
+        self.assertIn("пишет в таблицу payments", self.fix_text(sql))
+        sql = "BEGIN; UPDATE users SET a = 1 WHERE id = 1; COMMIT;"
+        self.assertIn("таблица users не в write-tables.txt",
+                      self.fix_text(sql, tables=("users",), allowed=("group_students",)))
+
+    def test_fix_needs_begin_and_commit(self):
+        for sql in ("UPDATE group_students SET a = 1 WHERE id = 1;",
+                    "BEGIN; UPDATE group_students SET a = 1 WHERE id = 1;",
+                    "UPDATE group_students SET a = 1 WHERE id = 1; COMMIT;",
+                    "BEGIN; COMMIT;"):
+            self.assertIn("вне транзакции", self.fix_text(sql), sql)
+
+    def test_fix_delete_update_without_where(self):
+        for stmt in ("DELETE FROM group_students", "UPDATE group_students SET a = 1"):
+            self.assertIn("без WHERE", self.fix_text(f"BEGIN; {stmt}; COMMIT;"), stmt)
 
     def test_fix_write_outside_transaction(self):
         fix = replace(FIX, sql="UPDATE group_students SET active = true WHERE student_id = :student_id")
