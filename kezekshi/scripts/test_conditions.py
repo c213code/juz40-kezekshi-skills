@@ -5,7 +5,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from conditions import ConditionError, check_syntax, evaluate  # noqa: E402
+from conditions import (  # noqa: E402
+    ConditionError, check_syntax, evaluate, evaluate_count, evaluate_when,
+)
 
 R = {
     "student": [{"id": "u1", "deleted": False}],
@@ -77,6 +79,86 @@ class EvaluateTest(unittest.TestCase):
     def test_deep_expression_raises_condition_error(self):
         with self.assertRaises(ConditionError):
             evaluate("not " * 3000 + "True", R)
+
+
+class TypeStrictTest(unittest.TestCase):
+    """Значения разных типов не сравниваются молча: ошибка -> дежурный, а не тихое False."""
+
+    def bad(self, expr, results):
+        with self.assertRaisesRegex(ConditionError, "тип", msg=expr):
+            evaluate(expr, results)
+
+    def test_eq_bool_with_str(self):
+        self.bad("first(a).deleted == True", {"a": [{"deleted": "true"}]})
+        self.bad("first(a).deleted != False", {"a": [{"deleted": "false"}]})
+
+    def test_eq_number_with_str(self):
+        self.bad("first(a).n == 0", {"a": [{"n": "0"}]})
+
+    def test_bool_with_number(self):
+        self.bad("first(a).n == True", {"a": [{"n": 1}]})
+        self.bad("first(a).n > False", {"a": [{"n": 1}]})
+
+    def test_list_with_str(self):
+        self.bad("first(a).roles == '{STUDENT}'", {"a": [{"roles": ["STUDENT"]}]})
+
+    def test_in_tuple_of_other_type(self):
+        self.bad("first(a).status in (1, 2)", {"a": [{"status": "1"}]})
+        self.bad("first(a).n not in ('1', '2')", {"a": [{"n": 1}]})
+
+    def test_in_db_list_of_other_type(self):
+        self.bad("1 in first(a).ids", {"a": [{"ids": ["1"]}]})
+
+    def test_two_fields_of_different_types(self):
+        self.bad("first(a).x == first(a).y", {"a": [{"x": 5, "y": "5"}]})
+
+    def test_count_and_any_row_type_mismatch(self):
+        self.bad('count(a, "deleted", False)', {"a": [{"deleted": "false"}]})
+        self.bad('any_row(a, "n", 1)', {"a": [{"n": True}]})
+
+    def test_none_still_compares_with_anything(self):
+        r = {"a": [{"d": None, "s": "x", "n": 0}]}
+        self.assertTrue(evaluate("first(a).d == None", r))
+        self.assertFalse(evaluate("first(a).s == None", r))
+        self.assertTrue(evaluate("first(a).n != None", r))
+        self.assertEqual(evaluate('count(a, "d", "x")', r), 0)
+
+    def test_same_types_work(self):
+        r = {"a": [{"n": 2, "f": 2.5, "b": False, "s": "X", "roles": ["STUDENT"]}]}
+        self.assertTrue(evaluate("first(a).n < first(a).f", r))
+        self.assertTrue(evaluate("first(a).b == False", r))
+        self.assertTrue(evaluate("'STUDENT' in first(a).roles", r))
+        self.assertTrue(evaluate("'TUD' in first(a).s or first(a).s in ('X', 'Y')", r))
+
+    def test_truth_of_non_bool_raises(self):
+        for expr, r in (("first(a).s and rows(a) == 1", {"a": [{"s": "false"}]}),
+                        ("not first(a).d", {"a": [{"d": None}]})):
+            with self.assertRaises(ConditionError, msg=expr):
+                evaluate(expr, r)
+
+
+class OtherwiseTest(unittest.TestCase):
+    def test_otherwise_only_whole_condition(self):
+        for expr in ("otherwise or rows(student) == 1", "not otherwise", "rows(student) == 0 and otherwise"):
+            with self.assertRaises(ConditionError, msg=expr):
+                evaluate(expr, R)
+            self.assertTrue(check_syntax(expr, {"student"}), expr)
+
+
+class EvaluateWhenCountTest(unittest.TestCase):
+    def test_when_needs_true_false(self):
+        self.assertTrue(evaluate_when("rows(student) == 1", R))
+        self.assertTrue(evaluate_when('count(pays, "status", "FAILED")', R))
+        with self.assertRaises(ConditionError):
+            evaluate_when("first(pays).status", R)
+
+    def test_count_needs_non_negative_integer(self):
+        self.assertEqual(evaluate_count("rows(pays)", R), 2)
+        self.assertEqual(evaluate_count("first(a).total", {"a": [{"total": 4}]}), 4)
+        for expr, r in (("rows(pays) == 2", R), ("first(a).total", {"a": [{"total": "4"}]}),
+                        ("first(a).total", {"a": [{"total": -1}]}), ("first(a).total", {"a": [{"total": 1.5}]})):
+            with self.assertRaises(ConditionError, msg=expr):
+                evaluate_count(expr, r)
 
 
 class CheckSyntaxTest(unittest.TestCase):

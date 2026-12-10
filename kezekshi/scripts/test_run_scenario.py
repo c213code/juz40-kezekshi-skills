@@ -168,6 +168,28 @@ class RunTests(unittest.TestCase):
         r = run(S_FIX, "a@example.com", fake(STUDENT_AND_GROUPS))
         self.assertEqual(r.fix_params, {"student_id": "u1", "expected_rows": 1})
 
+    def test_wrongly_typed_value_goes_to_agent(self):
+        s = make([Outcome("first(student).deleted == True", "удалён", "", None, None, None),
+                  Outcome("otherwise", "живой", "", None, None, None)])
+        r = run(s, "a@example.com", fake({"student-by-contact": [{"id": "u1", "deleted": "true"}],
+                                          "groups-student-memberships": []}))
+        self.assertEqual((r.outcome, r.fallback), (None, "agent"))
+        self.assertIn("разных типов", r.reason)
+
+    def test_non_bool_condition_goes_to_agent(self):
+        s = make([Outcome("first(student).status", "x", "", None, None, None),
+                  Outcome("otherwise", "y", "", None, None, None)])
+        r = run(s, "a@example.com", fake(STUDENT_AND_GROUPS))
+        self.assertEqual(r.fallback, "agent")
+
+    def test_bool_expected_rows_goes_to_agent(self):
+        s = make([Outcome("rows(student) == 1", "ок", "правка", "data", None,
+                          Fix("UPDATE x", {"student_id": "student.id"}, ["x"], "pre", "rows(groups) == 1", "ver")),
+                  Outcome("otherwise", None, "", None, "agent", None)])
+        r = run(s, "a@example.com", fake(STUDENT_AND_GROUPS))
+        self.assertEqual((r.fallback, r.fix_params), ("agent", None))
+        self.assertIn("целое", r.reason)
+
     def test_fill_in_duty_and_input(self):
         s = make([Outcome("otherwise", "Логин {input.contact}", "группа {groups.name}", None, None, None)])
         r = run(s, "a@example.com", fake(STUDENT_AND_GROUPS))
@@ -365,6 +387,14 @@ class CliTest(unittest.TestCase):
                                     "groups-student-memberships": []})
         self.assertEqual(code, 5)
         self.assertIn("запрос groups-student-memberships вызван дважды с разными параметрами", err)
+
+    def test_malformed_scenario_exit_2_without_traceback(self):
+        (self.dir / "root" / "scenarios" / "demo" / "cli-demo.yaml").write_text("id: [", encoding="utf-8")
+        code, out, err = self.call({})
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("cli-demo.yaml", err)
+        self.assertNotIn("Traceback", err)
 
     def test_unknown_id(self):
         code, out, err = self.call({}, sid="no-such")

@@ -16,9 +16,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from conditions import ConditionError, evaluate
+from conditions import ConditionError, evaluate_count, evaluate_when
 from inputs import extract
-from scenario import Scenario, load
+from scenario import Scenario, ScenarioError, load
 
 Executor = Callable[[str, dict[str, str]], list[dict]]
 
@@ -147,7 +147,7 @@ def run(s: Scenario, text: str, execute: Executor) -> Result:
             params = _resolve_params(step.params, results, inputs)
             results[step.alias] = execute(step.query, params)
         for i, o in enumerate(s.outcomes):
-            if not evaluate(o.when, results):
+            if not evaluate_when(o.when, results):
                 continue
             if o.fallback:
                 reason = f"исход {i}: {o.fallback}"
@@ -162,7 +162,7 @@ def run(s: Scenario, text: str, execute: Executor) -> Result:
             fix_params = None
             if o.fix:
                 fix_params = _resolve_params(o.fix.params, results, inputs)
-                fix_params["expected_rows"] = evaluate(o.fix.expected_rows, results)
+                fix_params["expected_rows"] = evaluate_count(o.fix.expected_rows, results)
             return Result(s.id, i, answer, duty, o.risk, None, fix_params, results, "")
         return agent("ни одно условие не подошло", results)
     except (ConditionError, FillError) as e:
@@ -219,7 +219,11 @@ def main(argv: list[str] | None = None) -> int:
     if not matches:
         print(f"сценарий не найден: {args.id}", file=sys.stderr)
         return EXIT_UNKNOWN
-    s = load(matches[0])
+    try:
+        s = load(matches[0])
+    except ScenarioError as e:
+        print(f"сценарий не загружается: {e}", file=sys.stderr)
+        return EXIT_UNKNOWN
     try:
         text = Path(args.text).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:

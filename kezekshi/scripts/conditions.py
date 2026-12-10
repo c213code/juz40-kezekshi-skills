@@ -4,10 +4,15 @@
 `eval`/`exec` не используются, выражение разбирается через `ast` и
 проверяется по белому списку типов узлов.
 
-Разрешено: `otherwise`; `and`, `or`, `not`; `== != < <= > >= in not in`;
-константы, списки и кортежи констант; функции `rows(alias)`,
-`first(alias).поле`, `count(alias, "поле", значение)`,
+Разрешено: `otherwise` (только как всё условие целиком); `and`, `or`, `not`;
+`== != < <= > >= in not in`; константы, списки и кортежи констант; функции
+`rows(alias)`, `first(alias).поле`, `count(alias, "поле", значение)`,
 `any_row(alias, "поле", значение)`.
+
+Типы строгие: значения разных типов (строка, число, True/False, список)
+не сравниваются, а дают `ConditionError` — иначе `"true" == True` молча
+давало бы False и выбирался бы не тот исход. `None` сравнивается с чем угодно.
+Операнд `and`/`or`/`not` — True/False или число (`rows`, `count`), не строка.
 """
 import ast
 import operator
@@ -38,6 +43,8 @@ def _parse(expr: str) -> ast.Expression:
 def _problems(node: ast.AST, aliases: set[str], out: list[str], in_attr: bool = False) -> None:
     """Обходит дерево по белому списку, дописывает проблемы в `out`."""
     if isinstance(node, ast.Expression):
+        if isinstance(node.body, ast.Name) and node.body.id == OTHERWISE:
+            return
         _problems(node.body, aliases, out)
     elif isinstance(node, ast.BoolOp):  # and / or
         for v in node.values:
@@ -60,7 +67,9 @@ def _problems(node: ast.AST, aliases: set[str], out: list[str], in_attr: bool = 
             else:
                 _problems(el, aliases, out)
     elif isinstance(node, ast.Name):
-        if node.id != OTHERWISE:
+        if node.id == OTHERWISE:
+            out.append("otherwise — только всё условие целиком, не часть выражения")
+        else:
             out.append(f"имя вне аргумента функции: {node.id}")
     elif isinstance(node, ast.Attribute):
         ok_value = (isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
@@ -114,23 +123,62 @@ def check_syntax(expr: str, aliases: set[str]) -> list[str]:
     return out
 
 
+def _kind(value) -> str:
+    """Тип значения для сравнения: bool, number, str, list или имя типа."""
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, str):
+        return "str"
+    if isinstance(value, (list, tuple)):
+        return "list"
+    return type(value).__name__
+
+
+def _same_kind(a, b) -> None:
+    """Ошибка, если оба значения не None и разного типа."""
+    if a is None or b is None or _kind(a) == _kind(b):
+        return
+    raise ConditionError(f"сравниваются значения разных типов: {a!r} ({_kind(a)}) и {b!r} ({_kind(b)})")
+
+
+def _check_kinds(op: ast.cmpop, left, right) -> None:
+    if isinstance(op, (ast.In, ast.NotIn)):
+        if isinstance(right, (list, tuple)):
+            for item in right:
+                _same_kind(left, item)
+        elif isinstance(right, str):
+            _same_kind(left, right)
+        return
+    _same_kind(left, right)
+
+
+def _truth(value) -> bool:
+    """Операнд and/or/not и итог условия: True/False или число, иначе ошибка."""
+    if isinstance(value, (bool, int, float)):
+        return bool(value)
+    raise ConditionError(f"условие должно давать True/False, а не {value!r} (тип {_kind(value)})")
+
+
 def _eval(node: ast.AST, results: dict[str, list[dict]]):
     if isinstance(node, ast.Constant):
         return node.value
     if isinstance(node, (ast.List, ast.Tuple)):
         return [_eval(e, results) for e in node.elts]
-    if isinstance(node, ast.Name):  # после проверки это только otherwise
+    if isinstance(node, ast.Name):  # после проверки это только otherwise целиком
         return True
     if isinstance(node, ast.BoolOp):
         if isinstance(node.op, ast.And):
-            return all(_eval(v, results) for v in node.values)
-        return any(_eval(v, results) for v in node.values)
+            return all(_truth(_eval(v, results)) for v in node.values)
+        return any(_truth(_eval(v, results)) for v in node.values)
     if isinstance(node, ast.UnaryOp):
-        return not _eval(node.operand, results)
+        return not _truth(_eval(node.operand, results))
     if isinstance(node, ast.Compare):
         left = _eval(node.left, results)
         for op, comp in zip(node.ops, node.comparators):
             right = _eval(comp, results)
+            _check_kinds(op, left, right)
             try:
                 if not _CMP[type(op)](left, right):
                     return False
@@ -155,12 +203,16 @@ def _eval(node: ast.AST, results: dict[str, list[dict]]):
     if rows and field not in rows[0]:
         alias = node.args[0].id
         raise ConditionError(f"в результате {alias} нет поля {alias}.{field}")
-    matched = sum(1 for r in rows if field in r and r[field] == value)
+    matched = 0
+    for r in rows:
+        if field in r:
+            _same_kind(r[field], value)
+            matched += r[field] == value
     return matched if name == "count" else matched > 0
 
 
-def evaluate(expr: str, results: dict[str, list[dict]]) -> bool | int:
-    """Вычисляет условие над результатами шагов (алиас -> список строк)."""
+def evaluate(expr: str, results: dict[str, list[dict]]):
+    """Вычисляет выражение над результатами шагов (алиас -> список строк)."""
     tree = _parse(expr)
     problems: list[str] = []
     try:
@@ -170,3 +222,16 @@ def evaluate(expr: str, results: dict[str, list[dict]]) -> bool | int:
         return _eval(tree.body, results)
     except RecursionError as e:
         raise ConditionError("слишком глубокое выражение") from e
+
+
+def evaluate_when(expr: str, results: dict[str, list[dict]]) -> bool:
+    """Условие исхода: итог — True/False или число (`rows`, `count`), иначе ConditionError."""
+    return _truth(evaluate(expr, results))
+
+
+def evaluate_count(expr: str, results: dict[str, list[dict]]) -> int:
+    """Число строк (`fix.expected_rows`): целое ≥ 0, не True/False, иначе ConditionError."""
+    value = evaluate(expr, results)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ConditionError(f"ожидается целое число ≥ 0, а не {value!r} (тип {_kind(value)})")
+    return value
