@@ -1,0 +1,55 @@
+id: payment-amount-wrong
+title: Сумма в форме или ссылке на оплату не та (доплата, предоплата, скидка не применилась)
+area: payments
+signs:
+  - "сумма дұрыс шықпай тұр"
+  - "төлем сомасы қате шығып тұр"
+  - "предоплатасы шегерілмей тұр"
+  - "жеңілдік шықпай тұр"
+  - "доплата сұрап тұр, бірақ сұрамауы керек"
+  - "55 000 болу керек, 60 000 шығып тұр"
+  - "сумма в ссылке не та"
+  - "скидка не применилась"
+inputs:
+  contact: {from: text, kind: email_or_phone, required: true}
+steps:
+  - query: student-by-contact
+    as: student
+    params: {contact: input.contact}
+  - query: payments-credit-state
+    as: state
+    params: {student_id: student.id, email: student.username}
+  - query: payments-student-credits
+    as: credits
+    params: {student_id: student.id, email: student.username}
+outcomes:
+  - when: "rows(student) == 0"
+    answer: "Бұл пошта немесе нөмір бойынша аккаунт табылмады. Оқушы платформаға кіретін логинді жіберіңіз."
+    duty: "ничего, отправь ответ и жди логин"
+  - when: "rows(student) > 1"
+    answer: "Бұл байланысқа бірнеше аккаунт тіркелген. Төлем қай аккаунтқа керек екенін, оқушы кіретін поштаны жіберіңіз."
+    duty: "у контакта несколько аккаунтов: дождись почты, по которой ученик входит"
+  - when: "rows(credits) > 0 and first(credits).type in ('BOOKING', 'RENEWAL_PREPAYMENT') and first(credits).status in ('BURNED', 'EXPIRED_WAITING_BURN')"
+    answer: "Оқушының {credits.amount} ₸ алдын ала төлемінің мерзімі {credits.expires_almaty|date} күні өтіп кеткен, сондықтан сомадан шегерілмей тұр. Менеджер корзинада «Қолдану» басса, ол қайта есептеледі."
+    duty: "предоплата {credits.status}: EXPIRED_WAITING_BURN — дождись сгорания (шедулер в :15), потом «Қолдану» у менеджера в корзине; SQL не нужен"
+    risk: money
+  - when: "rows(credits) > 0 and first(credits).status == 'LIVE' and first(credits).type == 'RENEWAL_PREPAYMENT'"
+    answer: "Оқушының {credits.remaining} ₸ алдын ала төлемі {credits.expires_almaty|date} дейін жарамды. «Төлемді түзету» формасында «Оқушы балансынан есептеу» белгісін қосыңыз, сонда ол сомадан шегеріледі."
+    duty: "ссылки остатка (RENEWAL_REST) считаются только на все предметы: нужна часть предметов — варианты в 1-09; TOEFL в составе — проверь сумму по 2-06"
+    risk: money
+  - when: "first(state).live_credit > 0"
+    answer: "Оқушының балансында {state.live_credit} ₸ кредит бар, «Оқушы балансынан есептеу» белгісі қосулы болса, ол сомадан өзі шегеріледі. Бұрынғы сілтемелерді төлемеңіз, жаңасын жасап жіберіңіз."
+    duty: "сверь превью формы с ожидаемой суммой; если разница не из-за кредита — правила цены (2-07 TOEFL, 2-09 Тарих жеңілдікпен, завершённые курсы)"
+    risk: money
+  - when: "first(state).open_links > 0"
+    answer: "Оқушыда бұрын жасалған төленбеген сілтеме тұр, оны төлемеңіз. «Төлемді түзету» формасында жаңа сілтеме жасап, сомасын превьюден тексеріңіз."
+    duty: "открытых ссылок {state.open_links}: старые CREATED остаются оплачиваемыми, пусть менеджер отменит; сумму сверь по правилам цены (2-07, 2-09)"
+    risk: money
+  - when: otherwise
+    fallback: agent
+    duty: "кредита, предоплаты и открытых ссылок нет: сумма по правилам цены — завершённые курсы, скидка не на этот предмет, TOEFL, PRO, Тарих жеңілдікпен (2-04, 2-07, 2-09, 1-10); обход — своя сумма ADMIN или кредит на разницу"
+examples:
+  - "a@example.com предоплата жасаған, қазір доплата жасайын десе сома дұрыс шықпай тұр"
+  - "+77000000002 оқушыда 10% жеңілдік бар, бірақ сілтемеде жеңілдіксіз шығып тұр"
+  - "b@example.com смарт про оқушысы, 55 000 болу керек, 65 000 шығып тұр"
+verified: {date: "2026-12-10", juz40: "e126883778", juz40-front: "9b1c09478c"}

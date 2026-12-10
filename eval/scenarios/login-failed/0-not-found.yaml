@@ -1,0 +1,5 @@
+text: a@example.com платформаға кіре алмай тұр
+results:
+  student-by-contact: []
+expect:
+  outcome: 0

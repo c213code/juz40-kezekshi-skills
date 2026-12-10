@@ -1,0 +1,5 @@
+text: a@example.com немесе b@example.com, кредит беру керек
+results: {}
+expect:
+  fallback: agent
+  reason: неоднозначный контакт

@@ -1,0 +1,6 @@
+text: a@example.com нөмірін +77000000002 осыған ауыстыру керек
+results:
+  student-by-contact: []
+  accounts-phone-holders: []
+expect:
+  outcome: 0

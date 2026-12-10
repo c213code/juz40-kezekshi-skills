@@ -1,0 +1,4 @@
+text: оқушыға 5000 теңге кредит қосу керек
+results: {}
+expect:
+  missing_contact: true
