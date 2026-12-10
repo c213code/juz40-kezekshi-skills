@@ -1,0 +1,4 @@
+text: оқушының тарих пәнін өшіру керек
+results: {}
+expect:
+  missing_contact: true

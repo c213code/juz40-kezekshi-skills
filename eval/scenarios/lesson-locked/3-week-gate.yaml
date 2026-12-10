@@ -1,0 +1,31 @@
+text: a@example.com осы аптаның сабақтары құлыппен жабылып қалды
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  lessons-locks-state:
+  - active_groups: 3
+    gate_unfinished: 1
+    gate_course: Биология SMART
+    gate_lesson: №2 ПРАКТИКАЛЫҚ САБАҚ
+    gate_unlock: '2026-12-15T17:00:00'
+    theory_unfinished: 0
+    theory_course: null
+    next_course: null
+    next_theme: null
+    next_start: null
+    ps_zero: 0
+    ps_zero_id: null
+    ps_zero_lesson: null
+    ps_zero_deps: null
+expect:
+  outcome: 3

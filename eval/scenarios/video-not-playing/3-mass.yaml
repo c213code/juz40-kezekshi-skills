@@ -1,0 +1,23 @@
+text: a@example.com көп оқушыда видеосабақтар ашылмай тұр
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  lessons-video-state:
+  - last_activity: '2026-12-09T10:00:00'
+    app_version: 3.2.0
+    active_groups: 2
+    own_video_7d: 0
+    peers: 40
+    peers_watching_24h: 0
+expect:
+  outcome: 3
