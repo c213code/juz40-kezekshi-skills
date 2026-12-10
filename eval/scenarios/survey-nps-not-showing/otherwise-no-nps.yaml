@@ -22,4 +22,4 @@ results:
     in_nps: false
 expect:
   fallback: agent
-  reason: исход 7
+  reason: исход 8

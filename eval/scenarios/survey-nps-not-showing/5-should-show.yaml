@@ -1,24 +1,24 @@
-text: a@example.com нпс шықпай тұр
+text: parent_a@example.com АА-ға NPS опрос шықпай тұр
 results:
   student-by-contact:
-  - id: s1
-    username: a@example.com
+  - id: p1
+    username: parent_a@example.com
     firstname: Оқушы
     lastname: Тест
     phone_number: '+77000000001'
     roles:
-    - STUDENT
+    - PARENT
     deleted: false
     is_soft_registration: false
-    parent_id: p1
+    parent_id: null
     created_at: '2026-09-01T10:00:00'
   surveys-nps-state:
-  - is_parent: false
-    kids: 1
+  - is_parent: true
+    kids: 2
     nps_running: true
     nps_ended: false
     nps_end: '2026-12-25T18:59:00'
     nps_answered: null
-    in_nps: false
+    in_nps: true
 expect:
   outcome: 5
