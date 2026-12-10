@@ -243,6 +243,17 @@ class CheckScenarioTests(unittest.TestCase):
         alias = replace(GOOD, steps=GOOD.steps + [Step("fix-precheck", "executor", {"student_id": "student.id"})])
         self.assertIn("alias executor", joined(alias))
 
+    def test_fix_executor_param_only_in_uuid_cast(self):
+        def problems(sql):
+            fix = replace(FIX, sql=sql, params={"student_id": "student.id", "duty_user_id": "executor.user_id"})
+            s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", "data", None, fix), LAST)
+            return joined(s, {"group_students"})
+        base = "BEGIN;\nUPDATE group_students SET updated_by = %s WHERE student_id = :student_id;\nCOMMIT;"
+        self.assertNotIn("cast(:duty_user_id as uuid)", problems(base % "CAST( :duty_user_id  AS UUID )"))
+        for bad in (":duty_user_id", ":duty_user_id::uuid", "cast(:duty_user_id as text)",
+                    "coalesce(:duty_user_id, 'x')"):
+            self.assertIn("cast(:duty_user_id as uuid)", problems(base % bad), bad)
+
     def test_fix_expected_rows_syntax(self):
         fix = replace(FIX, expected_rows="rows(ghost)")
         s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", "data", None, fix), LAST)

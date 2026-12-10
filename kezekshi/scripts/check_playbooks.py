@@ -311,18 +311,38 @@ def _progresses_scope(code: str, pos: int, alias: str, spans: list) -> str:
     return "".join(chars)
 
 
+def _statement_bounds(code: str, pos: int) -> tuple:
+    """Границы оператора, содержащего pos: режем по `;` вне скобок и строк в кавычках."""
+    masked = re.sub(r"'(?:[^']|'')*'", lambda m: " " * len(m.group(0)), code)
+    start, depth = 0, 0
+    for i, ch in enumerate(masked):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(depth - 1, 0)
+        elif ch == ";" and depth == 0:
+            if i < pos:
+                start = i + 1
+            else:
+                return start, i
+    return start, len(code)
+
+
 def _progresses_deleted_problems(code: str) -> list:
     """Только для таблицы progresses: её индекс по student_id частичный, WHERE deleted IS FALSE. `not p.deleted`,
     `not (p.deleted)`, `p.deleted = false`, `p.deleted is not true` под этот предикат не подходят (PostgreSQL 14),
     и запрос идёт по всей таблице; писать `p.deleted is false`. Проверяется только блок, где алиас означает progresses."""
-    problems, spans = [], _paren_spans(code)
+    problems = []
     for m in _PROGRESSES_REF.finditer(code):
+        lo, hi = _statement_bounds(code, m.start())
+        stmt, offset = code[lo:hi], lo
+        spans = _paren_spans(stmt)
         alias = (m.group(1) or "").lower()
         if not alias or alias in _RESERVED_AFTER_TABLE:
             alias, column = "progresses", r"(?:\bprogresses\.)?deleted"
         else:
             column = rf"\b{alias}\.deleted"
-        scope = _progresses_scope(code, m.start(), alias, spans)
+        scope = _progresses_scope(stmt, m.start() - offset, alias, spans)
         bad = re.compile(rf"\bnot\s*\(?\s*{column}\b|{column}\s*(?:=\s*false|<>\s*true|!=\s*true"
                          rf"|is\s+not\s+true)\b", re.IGNORECASE)
         if bad.search(scope):
@@ -635,6 +655,18 @@ def _fix_sql_problems(sql: str, tables: list, write_tables: set) -> list:
     return problems
 
 
+def _executor_param_problems(name: str, sql: str) -> list:
+    """executor.* подставляет исполнитель; не подставленная заглушка должна падать, а не писаться в данные:
+    это гарантирует только `cast(:<param> as uuid)`."""
+    clean = _SQL_LITERAL.sub("''", _SQL_COMMENT.sub("", sql))
+    ref = re.compile(rf"(?<![:\w]):{re.escape(name)}\b")
+    cast = re.compile(rf"\bcast\s*\(\s*:{re.escape(name)}\s+as\s+uuid\s*\)", re.IGNORECASE)
+    if len(ref.findall(clean)) == len(cast.findall(clean)):
+        return []
+    return [f"fix.sql: параметр :{name} (executor.*) можно использовать только как cast(:{name} as uuid) — "
+            "незаполненная заглушка должна падать, а не записываться"]
+
+
 def _fix_problems(fix, query_ids: set, write_tables: set, aliases: set, inputs: set,
                   query_params: dict | None = None) -> list:
     problems = []
@@ -652,6 +684,8 @@ def _fix_problems(fix, query_ids: set, write_tables: set, aliases: set, inputs: 
         issue = _reference_problem(ref, aliases, inputs, executor_ok=True)
         if issue:
             problems.append(f"fix.params.{key}: {issue}")
+        elif ref.startswith("executor."):
+            problems.extend(_executor_param_problems(key, fix.sql))
     for issue in check_syntax(fix.expected_rows, aliases):
         problems.append(f"fix.expected_rows: {issue}")
     problems.extend(_fix_sql_problems(fix.sql, fix.tables, write_tables))

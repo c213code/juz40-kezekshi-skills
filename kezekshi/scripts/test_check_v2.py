@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from build_playbooks import read_front_matter, write_index  # noqa: E402
-from check_playbooks import check_query, check_text, check_tree, check_v2, stale  # noqa: E402
+from check_playbooks import _progresses_deleted_problems, check_query, check_text, check_tree, check_v2, stale  # noqa: E402
 
 V2 = """---
 id: 8-09
@@ -144,6 +144,17 @@ class QueryTest(unittest.TestCase):
         self.assertEqual(check_query("x.sql", good), [])
         other = "-- id: x\n-- params: :s\nselect count(*) from groups g where not g.deleted;\n"
         self.assertEqual(check_query("x.sql", other), [])
+
+    def test_query_progresses_deleted_scope_is_one_statement(self):
+        multi = ("select 1 from progresses p where p.student_id = :s and p.deleted is false;\n"
+                 "select 1 from payment_histories p where not p.deleted;\n")
+        self.assertEqual(_progresses_deleted_problems(multi), [])
+        do_block = ("do $$ begin\n  perform 1 from progresses where deleted is false;\n"
+                    "  perform 1 from groups where not deleted;\nend $$;\n")
+        self.assertEqual(_progresses_deleted_problems(do_block), [])
+        real = ("select 1 from groups g where not g.deleted;\n"
+                "select 1 from progresses p where p.student_id = :s and not p.deleted;\n")
+        self.assertTrue(any("только для progresses" in v for v in _progresses_deleted_problems(real)))
 
     def test_query_progresses_deleted_forms_and_scope(self):
         head = "-- id: x\n-- params: :s\n"
