@@ -14,11 +14,11 @@ results:
     created_at: '2026-09-01T10:00:00'
   surveys-prolong-state:
   - is_parent: false
-    pr_windows: 2
+    pr_windows: 1
     pr_paid: 0
     pr_prev_unpaid: 0
     pr_prev_stream: null
-    pr_open: 1
+    pr_open: 0
     pr_answered: 0
     pr_left: 1
     pr_left_stream: SMART ҚАРАША ХИМИЯ 11 СЫНЫП 2027
