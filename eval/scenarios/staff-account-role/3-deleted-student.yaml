@@ -16,7 +16,7 @@ results:
   - deleted: true
     has_password: true
     created_at: '2026-11-16T10:00:00'
-    roles_kk: оқушы
+    roles_kk: Оқушы
     is_admin: false
     is_student: true
     is_staff: false

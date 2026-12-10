@@ -14,9 +14,6 @@ results:
     created_at: '2026-09-01T10:00:00'
   platform-access-state:
   - active_groups: 0
-    seen_last: '2026-12-01T10:00:00'
-    seen_type: Chrome
-    seen_24h: false
     peers: 0
     peers_active_2h: 0
     peers_active_day_ago: 0
@@ -24,9 +21,12 @@ results:
     app_version: 100.1.19
     app_latest: 100.1.19
     app_old: false
-    app_last_use: '2026-12-09T15:00:00'
-    app_recent: true
+    app_last_use: '2026-12-08T15:00:00'
     web_browser: Chrome
     web_last_use: '2026-12-01T10:00:00'
+    seen_last: '2026-12-08T15:00:00'
+    seen_type: Dart
+    seen_24h: false
+    app_recent: true
 expect:
   outcome: 3

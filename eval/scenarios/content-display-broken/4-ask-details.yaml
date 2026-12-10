@@ -1,4 +1,4 @@
-text: a@example.com тапсырмадағы сурет тек сайтта шығады, қосымшада шықпайды
+text: a@example.com тапсырмадағы сурет толық көрінбейді
 results:
   student-by-contact:
   - id: s1
@@ -17,9 +17,9 @@ results:
     mc_questions: 0
     mc_lesson: null
     mc_lesson_id: null
-    app_version: 100.1.15
+    app_version: 100.1.19
     app_latest: 100.1.19
-    app_old: true
-    app_recent: false
+    app_old: false
+    app_recent: true
 expect:
   outcome: 4

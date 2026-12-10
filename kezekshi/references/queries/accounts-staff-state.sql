@@ -4,7 +4,9 @@
 --           deleted — аккаунт удалён (мягко): не входит и не виден в «Қолданушылар»;
 --           has_password — регистрация завершена (User.isRegistered); без неё роль менять рано;
 --           created_at — когда аккаунт создан (UTC);
---           roles_kk — роли по-казахски через запятую; is_admin, is_student, is_staff (роль из RoleEnum.getStaffRoles:
+--           roles_kk — роли через запятую названиями из интерфейса (juz40-front kk.json: ADMIN, CURATOR, HEAD_TEACHER,
+--             METHODIST, STUDENT, TEACHER, MANAGER, PARENT, CAREER_ADVISOR; у INTERNAL_MANAGER и STORY_AUTHOR своих
+--             названий нет — «Ішкі менеджер», «Сторис авторы»); is_admin, is_student, is_staff (роль из RoleEnum.getStaffRoles:
 --             MANAGER, INTERNAL_MANAGER, HEAD_TEACHER, METHODIST, CURATOR, CAREER_ADVISOR, ADMIN);
 --           is_head_teacher, subjects — предметов завуча (headteachers_subjects): каталог завуча строится только
 --             по ним (/v2/headteacher/streams), при 0 он пустой; задаются при регистрации, формы правки нет;
@@ -18,12 +20,12 @@ select u.deleted,
        u.password is not null as has_password,
        u.created_at,
        array_to_string(array(
-           select case r when 'ADMIN' then 'админ' when 'CURATOR' then 'куратор' when 'HEAD_TEACHER' then 'завуч'
-                         when 'METHODIST' then 'әдіскер' when 'TEACHER' then 'мұғалім'
-                         when 'MANAGER' then 'сыртқы менеджер' when 'INTERNAL_MANAGER' then 'ішкі менеджер'
-                         when 'STUDENT' then 'оқушы' when 'PARENT' then 'ата-ана'
-                         when 'CAREER_ADVISOR' then 'профориентолог' when 'STORY_AUTHOR' then 'сторис авторы'
-                         else lower(r) end
+           select case r when 'ADMIN' then 'Админ' when 'CURATOR' then 'Куратор' when 'HEAD_TEACHER' then 'Пән директоры'
+                         when 'METHODIST' then 'Методист' when 'TEACHER' then 'Мұғалім'
+                         when 'MANAGER' then 'Менеджер' when 'INTERNAL_MANAGER' then 'Ішкі менеджер'
+                         when 'STUDENT' then 'Оқушы' when 'PARENT' then 'Ата-ана'
+                         when 'CAREER_ADVISOR' then 'Профориентолог' when 'STORY_AUTHOR' then 'Сторис авторы'
+                         else r end
              from unnest(u.roles) r), ', ') as roles_kk,
        'ADMIN' = any(u.roles) as is_admin,
        'STUDENT' = any(u.roles) as is_student,

@@ -1,4 +1,4 @@
-text: a@example.com завучта каталог бос, пәндер шықпайды
+text: a@example.com пән директорында каталог бос, пәндер шықпайды
 results:
   student-by-contact:
   - id: s1
@@ -16,7 +16,7 @@ results:
   - deleted: false
     has_password: true
     created_at: '2026-11-16T10:00:00'
-    roles_kk: завуч
+    roles_kk: Пән директоры
     is_admin: false
     is_student: false
     is_staff: true
