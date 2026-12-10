@@ -44,6 +44,11 @@ results:
     cur_streak: 8
     back_stop_date: '2026-11-28'
     back_stop_recent: true
+    last_closed_date: '2026-12-09'
+    shown_streak: 8
+    counter_live: true
+    live_after_waive: true
+    chain_if_waived: 8
     waiver_rows: 0
     day_rows: 0
     streak_rows: 0

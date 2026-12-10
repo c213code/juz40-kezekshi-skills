@@ -1,0 +1,57 @@
+text: a@example.com тапсырмаларды жасап жүр, бірақ жұлдызы 0 көрсетіп тұр
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  streak-last-break:
+  - current_streak: 20
+    longest_streak: 20
+    streak_zero_reason: null
+    last_closed_date: '2026-12-05'
+    today: '2026-12-10'
+    today_closed: false
+    gap_from: null
+    gap_to: null
+    gap_days: null
+    gap_waived_days: 0
+    gap_unwaived_days: 0
+    days_since_gap_end: null
+    can_waive_reason: NO_BREAK
+    streak_before: null
+    streak_after: null
+    restore_to: null
+    back_stop_date: null
+    back_stop_status: null
+    waivers_total: 0
+  streak-restore-plan:
+  - gap_from: null
+    gap_to: null
+    unwaived_from: null
+    tail_ok: false
+    head_uncovered: 0
+    waived_by: null
+    streak_before: null
+    restore_to: null
+    cur_streak: 20
+    back_stop_date: null
+    back_stop_recent: false
+    last_closed_date: '2026-12-05'
+    shown_streak: 0
+    counter_live: false
+    live_after_waive: false
+    chain_if_waived: 0
+    waiver_rows: 0
+    day_rows: 0
+    streak_rows: 0
+    total: 0
+expect:
+  outcome: 13

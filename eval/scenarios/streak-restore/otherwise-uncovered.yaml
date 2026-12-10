@@ -44,10 +44,15 @@ results:
     cur_streak: 4
     back_stop_date: '2026-11-19'
     back_stop_recent: false
+    last_closed_date: '2026-12-09'
+    shown_streak: 4
+    counter_live: true
+    live_after_waive: true
+    chain_if_waived: 16
     waiver_rows: 1
     day_rows: 1
     streak_rows: 1
     total: 3
 expect:
   fallback: agent
-  reason: 'исход 13'
+  reason: исход 14

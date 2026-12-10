@@ -35,7 +35,7 @@ results:
   streak-restore-plan:
   - gap_from: '2026-12-05'
     gap_to: '2026-12-06'
-    unwaived_from: null
+    unwaived_from: '2026-12-05'
     tail_ok: false
     head_uncovered: 0
     waived_by: null
@@ -44,9 +44,14 @@ results:
     cur_streak: 3
     back_stop_date: '2026-11-26'
     back_stop_recent: true
+    last_closed_date: '2026-12-09'
+    shown_streak: 3
+    counter_live: true
+    live_after_waive: true
+    chain_if_waived: 11
     waiver_rows: 0
     day_rows: 0
-    streak_rows: 0
-    total: 0
+    streak_rows: 1
+    total: 1
 expect:
   outcome: 11

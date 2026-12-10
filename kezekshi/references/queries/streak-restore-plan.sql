@@ -14,7 +14,22 @@
 --                     не старше 14 дней (ранний обрыв, кнопка его не прощает);
 --           waiver_rows, day_rows, streak_rows — сколько строк изменит каждый оператор правки (условия повторяют WHERE
 --                     правки), total — сумма; правка счётчика без дней меняет только streak_rows.
+--           last_closed_date — student_streaks.last_closed_date (от него экран считает «мост» до сегодня);
+--           shown_streak — число, которое сейчас видят ученик и куратор (LiveStreakReader.read): current_streak, если он > 0,
+--                     last_closed_date есть и каждый день строго между last_closed_date и сегодня покрыт записью журнала
+--                     прощений (не удалённой); иначе 0. Закрыт вчера или сегодня — мост не нужен (сегодня ещё идёт);
+--           counter_live — shown_streak = cur_streak (число из student_streaks можно называть как «қазір»);
+--           live_after_waive — тот же мост, если последний обрыв (gap_from..gap_to) будет в журнале: после кнопки или правки
+--                     экран покажет новое число, а не 0;
+--           chain_if_waived — закрытые дни подряд назад от сегодня (если закрыт) или от вчера через прощённые дни и дни
+--                     последнего обрыва (как будто он прощён) — v_new старого SQL 9-04; restore_to = chain_if_waived значит,
+--                     что цепочка после обрыва и есть живая цепочка (нет несведённого дня между обрывом и сегодня).
 -- логика: StreakBreakResolver.findLastBreak / canWaiveReason, StreakWaiveBreakAppService.waiveLastBreak (juz40, origin/master).
+--         экран: LiveStreakReader.java:45-56 (stored <= 0 → 0; resolve), StreakContinuityResolver.java:41-55 (lastClosed null → 0),
+--         :73-82 isBridged (дни строго между lastClosed и сегодня, каждый в диапазоне записи журнала), :91-94 isWaived;
+--         журнал без удалённых — StudentStreakWaiver.java:37 (@Where deleted=false); сегодня — StreakClock.java:33,43 (Asia/Almaty);
+--         кнопка пишет запись журнала на весь обрыв — StreakWaiveBreakAppService.java:120-135; цепочка 9-04 — playbooks 9-04.md:136-150
+--         (всё — juz40 d1586c935c).
 -- время: даты дней — по Алматы; «сегодня» = now() в Asia/Almaty
 with recursive
 t as (select (now() at time zone 'Asia/Almaty')::date as today),
@@ -44,7 +59,25 @@ head as (select max(h.date) as w_to, count(*) filter (where not h.covered) as un
 tail as (select min(x.date) as u_from
            from days x, g
           where x.date between g.gap_from and g.gap_to and not x.break_waived),
-s as (select current_streak from student_streaks where student_id = :student_id and not deleted),
+s as (select current_streak, last_closed_date from student_streaks where student_id = :student_id and not deleted),
+open_days as (select o.dt,
+                     exists (select 1 from wv where o.dt between wv.waived_from and wv.waived_to) as in_journal,
+                     exists (select 1 from g where o.dt between g.gap_from and g.gap_to) as in_gap
+                from (select gs.d::date as dt
+                        from s, t, generate_series(s.last_closed_date + 1, t.today - 1, interval '1 day') as gs(d)
+                       where s.last_closed_date is not null) o),
+bridge as (select count(*) filter (where not o.in_journal) as open_now,
+                  count(*) filter (where not o.in_journal and not o.in_gap) as open_after
+             from open_days o),
+start as (select case when exists (select 1 from days x where x.date = t.today and x.status = 'CLOSED')
+                      then t.today else t.today - 1 end as dt
+            from t),
+chain as (select st.dt, 0 as n from start st
+          union all
+          select c.dt - 1, c.n + case when x.status = 'CLOSED' then 1 else 0 end
+            from chain c join days x on x.date = c.dt
+           where x.status = 'CLOSED' or x.break_waived
+              or exists (select 1 from g where x.date between g.gap_from and g.gap_to)),
 p as (
     select g.gap_from, g.gap_to,
            tail.u_from as unwaived_from,
@@ -56,6 +89,11 @@ p as (
            (select max(n) from back) as streak_before,
            (select max(n) from back) + (select max(n) from fwd) as restore_to,
            s.current_streak as cur_streak,
+           s.last_closed_date,
+           case when s.current_streak > 0 and s.last_closed_date is not null and bridge.open_now = 0
+                then s.current_streak else 0 end as shown_streak,
+           coalesce(s.last_closed_date is not null and bridge.open_after = 0, false) as live_after_waive,
+           (select max(n) from chain) as chain_if_waived,
            stop.dt as back_stop_date,
            coalesce((select x.status from days x where x.date = stop.dt) = 'MISSED'
                     and stop.dt >= t.today - 14, false) as back_stop_recent
@@ -65,9 +103,11 @@ p as (
       left join tail on true
       left join s on true
       left join stop on true
+      left join bridge on true
 ),
 c as (
     select p.*,
+           coalesce(p.shown_streak = p.cur_streak, false) as counter_live,
            case when p.tail_ok
                  and not exists (select 1 from wv where wv.waived_from = p.unwaived_from and wv.waived_to = p.gap_to)
                  and not exists (select 1 from days x
@@ -86,6 +126,7 @@ c as (
 )
 select c.gap_from, c.gap_to, c.unwaived_from, c.tail_ok, c.head_uncovered, c.waived_by,
        c.streak_before, c.restore_to, c.cur_streak, c.back_stop_date, c.back_stop_recent,
+       c.last_closed_date, c.shown_streak, c.counter_live, c.live_after_waive, c.chain_if_waived,
        c.waiver_rows, c.day_rows, c.streak_rows,
        c.waiver_rows + c.day_rows + c.streak_rows as total
 from c;
