@@ -44,19 +44,23 @@ outcomes:
   - when: "'PARENT' in first(holders).roles and first(holders).deleted == False"
     answer: "Бұл нөмір ата-ананың аккаунтына тіркелген, бір нөмір екі аккаунтта бола алмайды. Оқушының өз нөмірін жіберіңіз."
     duty: "номер у родителя ({holders.username}): не забирать; если ученик и родитель перепутаны местами — обмен вручную"
+  - when: "first(holders).only_student == False and first(holders).deleted == False"
+    answer: "Бұл нөмір платформадағы қызметкер аккаунтына тіркелген, сондықтан оны оқушыға ауыстыру мүмкін емес. Оқушының өз нөмірін тексеріп жіберіңіз."
+    duty: "номер у живого аккаунта {holders.username} с ролями {holders.roles} (не только ученик: сотрудник, учитель): кнопкой не снимать; чей номер на самом деле — выяснить у куратора и владельца аккаунта, смена у сотрудника только вручную по 4-01"
+    risk: data
   - when: "first(holders).deleted == False and (first(holders).groups > 0 or first(holders).payments > 0)"
     answer: "Бұл нөмір платформадағы басқа оқушы аккаунтына тіркелген, сондықтан ауыстыру мүмкін емес. Оқушы қай аккаунтта оқитынын нақтылап беріңіз."
     duty: "номер у живого аккаунта {holders.username} с группами или оплатами: часто второй аккаунт того же ученика, номер не освобождать, пока не ясно чей"
-  - when: "rows(holders) == 1 and first(holders).groups == 0 and first(holders).payments == 0 and 'PARENT' not in first(holders).roles and first(plan).dup_rows == 1 and first(plan).student_rows == 1"
+  - when: "rows(holders) == 1 and first(holders).groups == 0 and first(holders).payments == 0 and first(holders).only_student == True and first(plan).dup_rows == 1 and first(plan).student_rows == 1"
     answer: "Оқушының нөмірі {input.new_phone} болып ауыстырылды. Ескі нөмір көрінсе, 20 минуттан кейін бетті жаңартсын."
-    duty: "номер держит пустой дубликат {holders.username}: «Правка» снимает номер с него и ставит ученику вместе с копиями; потом один сброс userProfileCache::{student.id}; ответ после"
+    duty: "номер держит пустой дубликат-ученик {holders.username} (роли только STUDENT, без групп и оплат): «Правка» снимает номер с него и ставит ученику вместе с копиями; потом один сброс userProfileCache::{student.id}; ответ после"
     risk: data
     fix:
       sql: |
         BEGIN;
         UPDATE users SET phone_number = NULL, updated_at = now() at time zone 'utc', version = version + 1
          WHERE id = :dup_id AND id <> :student_id AND phone_number = :dup_phone
-           AND NOT ('PARENT' = ANY(roles))
+           AND 'STUDENT' = ALL(roles) AND 'STUDENT' = ANY(roles)
            AND NOT EXISTS (SELECT 1 FROM groups_students g WHERE g.user_id = :dup_id)
            AND NOT EXISTS (SELECT 1 FROM payment_histories p WHERE p.student_id = :dup_id);
         UPDATE discount_user_details SET username = :new_phone
@@ -76,7 +80,7 @@ outcomes:
       verify: accounts-contact-copies
   - when: otherwise
     fallback: agent
-    duty: "не по сценарию (номер у удалённого аккаунта с группами, несколько держателей, план правки не сошёлся): разбор по 4-01, 4-02"
+    duty: "не по сценарию (номер у удалённого аккаунта с группами или у удалённого сотрудника, несколько держателей, план правки не сошёлся): разбор по 4-01, 4-02"
 examples:
   - "a@example.com нөмерін +77000000001 осыған ауыстыру керек, менен ауыспай тұр"
   - "b@example.com оқушы мен ата-ананың номері ауысып кеткен, рөлдерін ауыстырып беріңіз"

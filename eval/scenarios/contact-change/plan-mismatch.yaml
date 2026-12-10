@@ -19,6 +19,7 @@ results:
     roles: '{STUDENT}'
     deleted: false
     is_soft_registration: false
+    only_student: true
     groups: 0
     payments: 0
     created_at: '2026-10-01T10:00:00'
@@ -32,4 +33,4 @@ results:
     total: 3
 expect:
   fallback: agent
-  reason: исход 8
+  reason: исход 9

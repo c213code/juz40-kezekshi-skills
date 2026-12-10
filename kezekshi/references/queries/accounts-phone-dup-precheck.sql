@@ -1,5 +1,6 @@
 -- id: accounts-phone-dup-precheck
--- params: :student_id — ученик; :dup_id — пустой дубликат, который держит новый номер (из accounts-phone-holders);
+-- params: :student_id — ученик; :dup_id — пустой дубликат, который держит новый номер (из accounts-phone-holders,
+--         только роли ровно {STUDENT}: с сотрудника, учителя и родителя номер не снимается);
 --         :dup_phone — номер дубликата как он записан в users.phone_number
 -- что даёт: одна строка — план правки contact-change «освободить номер у пустого дубликата и поставить ученику»:
 --           сколько строк изменит каждый оператор правки и total — сумма по всем операторам (с ней сверяется
@@ -17,7 +18,7 @@ c as (
     select
         (select count(*) from users d
           where d.id = :dup_id and d.id <> :student_id and d.phone_number = :dup_phone
-            and not ('PARENT' = any(d.roles))
+            and 'STUDENT' = all(d.roles) and 'STUDENT' = any(d.roles)
             and not exists (select 1 from groups_students g where g.user_id = :dup_id)
             and not exists (select 1 from payment_histories p where p.student_id = :dup_id)) as dup_rows,
         (select count(*) from discount_user_details dd, s

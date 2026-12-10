@@ -19,6 +19,7 @@ results:
     roles: '{PARENT}'
     deleted: false
     is_soft_registration: false
+    only_student: false
     groups: 0
     payments: 0
     created_at: '2026-10-01T10:00:00'
