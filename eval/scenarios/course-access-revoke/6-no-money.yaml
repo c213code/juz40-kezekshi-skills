@@ -1,4 +1,4 @@
-text: a@example.com осы курсты өшіру керек, біз өшіре алмаймыз
+text: a@example.com қазақстан тарихы өшіру керек, тек шығармашылық қалады
 results:
   student-by-contact:
   - id: s1
@@ -21,7 +21,7 @@ results:
     forgiven_net: 0
     burned_credits: 0
   payments-stream-money:
-  - streams_in_group: 0
+  - streams_in_group: 3
     streams_money: 0
     money_total: 0
     money_stream: null

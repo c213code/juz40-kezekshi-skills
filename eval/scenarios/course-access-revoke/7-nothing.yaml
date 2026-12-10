@@ -1,4 +1,4 @@
-text: a@example.com осы 2 пәнді өшіріп, кредит ретінде қайтару керек
+text: a@example.com осы курсты өшіру керек, біз өшіре алмаймыз
 results:
   student-by-contact:
   - id: s1
@@ -21,10 +21,10 @@ results:
     forgiven_net: 0
     burned_credits: 0
   payments-stream-money:
-  - streams_in_group: 3
-    streams_money: 2
-    money_total: 30000
-    money_stream: Құқық негіздері SMART ҚАЗАН
+  - streams_in_group: 0
+    streams_money: 0
+    money_total: 0
+    money_stream: null
     not_family: 0
 expect:
-  outcome: 4
+  outcome: 7

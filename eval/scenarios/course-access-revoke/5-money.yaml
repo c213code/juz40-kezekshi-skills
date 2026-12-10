@@ -1,4 +1,4 @@
-text: a@example.com қазақстан тарихы өшіру керек, тек шығармашылық қалады
+text: a@example.com осы 2 пәнді өшіріп, кредит ретінде қайтару керек
 results:
   student-by-contact:
   - id: s1
@@ -22,9 +22,9 @@ results:
     burned_credits: 0
   payments-stream-money:
   - streams_in_group: 3
-    streams_money: 0
-    money_total: 0
-    money_stream: null
+    streams_money: 2
+    money_total: 30000
+    money_stream: Құқық негіздері SMART ҚАЗАН
     not_family: 0
 expect:
   outcome: 5
