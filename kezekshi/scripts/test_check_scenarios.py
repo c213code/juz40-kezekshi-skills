@@ -250,6 +250,8 @@ class CheckScenarioTests(unittest.TestCase):
             return joined(s, {"group_students"})
         base = "BEGIN;\nUPDATE group_students SET updated_by = %s WHERE student_id = :student_id;\nCOMMIT;"
         self.assertNotIn("cast(:duty_user_id as uuid)", problems(base % "CAST( :duty_user_id  AS UUID )"))
+        dash = "BEGIN;\nUPDATE group_students SET a = '-- ', updated_by = :duty_user_id WHERE x = 1;\nCOMMIT;"
+        self.assertIn("cast(:duty_user_id as uuid)", problems(dash))
         for bad in (":duty_user_id", ":duty_user_id::uuid", "cast(:duty_user_id as text)",
                     "coalesce(:duty_user_id, 'x')"):
             self.assertIn("cast(:duty_user_id as uuid)", problems(base % bad), bad)

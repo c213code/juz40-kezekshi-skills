@@ -156,6 +156,15 @@ class QueryTest(unittest.TestCase):
                 "select 1 from progresses p where p.student_id = :s and not p.deleted;\n")
         self.assertTrue(any("только для progresses" in v for v in _progresses_deleted_problems(real)))
 
+    def test_statement_scope_ignores_comments_and_literals(self):
+        in_comment = "select 1 from progresses p where p.a = 1 -- ; \n and not p.deleted;\n"
+        self.assertTrue(any("только для progresses" in v for v in _progresses_deleted_problems(in_comment)))
+        apostrophe = ("select 1 from progresses p where p.a = 1 -- it's\n and not p.deleted;\n"
+                      "select 1 from groups g where g.n = 'x';\n")
+        self.assertTrue(any("только для progresses" in v for v in _progresses_deleted_problems(apostrophe)))
+        literal = "select 1 from progresses p where p.a = ';' and p.deleted is false;\n"
+        self.assertEqual(_progresses_deleted_problems(literal), [])
+
     def test_query_progresses_deleted_forms_and_scope(self):
         head = "-- id: x\n-- params: :s\n"
         for cond in ("not (p.deleted)", "p.deleted is not true", "p.deleted <> true"):

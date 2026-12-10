@@ -46,6 +46,18 @@ _FENCE = re.compile(r"^\s*(```|~~~)\s*([\w+-]*)")
 _INLINE = re.compile(r"`([^`]+)`")
 _SQL_COMMENT = re.compile(r"--[^\n]*")
 _SQL_LITERAL = re.compile(r"'(?:[^']|'')*'")
+_SQL_TOKEN = re.compile(r"'(?:[^']|'')*'|--[^\n]*")
+
+
+def _sql_clean(text: str, keep_length: bool = False) -> str:
+    """Один проход: комментарии `--` выброшены, строки в кавычках стали `''`. `--` внутри строки и апостроф
+    внутри комментария друг друга не ломают. keep_length: вместо этого заменять пробелами (позиции сохраняются)."""
+    def repl(m):
+        tok = m.group(0)
+        if keep_length:
+            return " " * len(tok)
+        return "''" if tok.startswith("'") else ""
+    return _SQL_TOKEN.sub(repl, text)
 _DO_BLOCK = re.compile(r"\bdo\s+\$(\w*)\$.*?\$\1\$", re.IGNORECASE | re.DOTALL)
 _UPDATE_OR_DELETE = re.compile(
     r"\bupdate\s+(?:only\s+)?[\w.\"]+(?:\s+(?:as\s+)?(?!set\b)\w+)?\s+set\b|\bdelete\s+from\b", re.IGNORECASE)
@@ -268,7 +280,7 @@ def check_query(name: str, text: str) -> list:
         violations.append(f"queries/{name}:1: «-- id:» должен совпадать с именем файла")
     if "params" not in head:
         violations.append(f"queries/{name}:1: нет строки «-- params:»")
-    code = _SQL_LITERAL.sub("''", _SQL_COMMENT.sub("", text))
+    code = _sql_clean(text)
     statements = [s for s in code.split(";") if s.strip()]
     if len(statements) != 1:
         violations.append(f"queries/{name}:1: в файле должен быть ровно один запрос")
@@ -313,7 +325,7 @@ def _progresses_scope(code: str, pos: int, alias: str, spans: list) -> str:
 
 def _statement_bounds(code: str, pos: int) -> tuple:
     """Границы оператора, содержащего pos: режем по `;` вне скобок и строк в кавычках."""
-    masked = re.sub(r"'(?:[^']|'')*'", lambda m: " " * len(m.group(0)), code)
+    masked = _sql_clean(code, keep_length=True)
     start, depth = 0, 0
     for i, ch in enumerate(masked):
         if ch == "(":
@@ -405,7 +417,7 @@ def check_text(name: str, text: str, queries=None, masked_ok: bool = False) -> l
             for problem in _write_sql_problems("\n".join(block), tag in ("sql", "postgresql", "pgsql", "psql", "")):
                 violations.append(f"{name}:{start}: {problem}")
         if tag in ("sql", "postgresql", "pgsql", "psql"):
-            code = _SQL_LITERAL.sub("''", _SQL_COMMENT.sub("", "\n".join(block)))
+            code = _sql_clean("\n".join(block))
             for problem in _progresses_deleted_problems(code):
                 violations.append(f"{name}:{start}: {problem}")
 
@@ -488,7 +500,7 @@ def read_write_tables(path: Path) -> set:
 
 def sql_params(sql: str) -> set:
     """Имена `:параметров` в SQL без комментариев и строк в кавычках (`::тип` — не параметр)."""
-    return set(_SQL_PARAM.findall(_SQL_LITERAL.sub("''", _SQL_COMMENT.sub("", sql))))
+    return set(_SQL_PARAM.findall(_sql_clean(sql)))
 
 
 def _answer_contact_problems(answer: str) -> list:
@@ -658,7 +670,7 @@ def _fix_sql_problems(sql: str, tables: list, write_tables: set) -> list:
 def _executor_param_problems(name: str, sql: str) -> list:
     """executor.* подставляет исполнитель; не подставленная заглушка должна падать, а не писаться в данные:
     это гарантирует только `cast(:<param> as uuid)`."""
-    clean = _SQL_LITERAL.sub("''", _SQL_COMMENT.sub("", sql))
+    clean = _sql_clean(sql)
     ref = re.compile(rf"(?<![:\w]):{re.escape(name)}\b")
     cast = re.compile(rf"\bcast\s*\(\s*:{re.escape(name)}\s+as\s+uuid\s*\)", re.IGNORECASE)
     if len(ref.findall(clean)) == len(cast.findall(clean)):
