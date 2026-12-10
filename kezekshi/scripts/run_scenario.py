@@ -104,9 +104,17 @@ def fill(template: str, results: dict[str, list[dict]], inputs: dict[str, str]) 
     return _PLACEHOLDER.sub(sub, template)
 
 
-def _resolve_params(params: dict[str, str], results, inputs) -> dict[str, str]:
+# fix.params из исполнителя «Правки»: сценарий их не знает, кнопка подставляет сама (executor.user_id — аккаунт
+# того, кто нажал). Заглушка не uuid: если её не заменили, cast(... as uuid) уронит правку, а не запишет чужое имя.
+EXECUTOR_PLACEHOLDERS = {"executor.user_id": "<executor.user_id>"}
+
+
+def _resolve_params(params: dict[str, str], results, inputs, executor_ok: bool = False) -> dict[str, str]:
     out = {}
     for key, ref in params.items():
+        if executor_ok and ref in EXECUTOR_PLACEHOLDERS:
+            out[key] = EXECUTOR_PLACEHOLDERS[ref]
+            continue
         alias, _, name = ref.partition(".")
         value = _lookup(alias, name, results, inputs)
         if _is_empty(value):
@@ -161,7 +169,7 @@ def run(s: Scenario, text: str, execute: Executor) -> Result:
             duty = fill(o.duty, results, inputs)
             fix_params = None
             if o.fix:
-                fix_params = _resolve_params(o.fix.params, results, inputs)
+                fix_params = _resolve_params(o.fix.params, results, inputs, executor_ok=True)
                 fix_params["expected_rows"] = evaluate_count(o.fix.expected_rows, results)
             return Result(s.id, i, answer, duty, o.risk, None, fix_params, results, "")
         return agent("ни одно условие не подошло", results)

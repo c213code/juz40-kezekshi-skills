@@ -486,12 +486,21 @@ def _scenario_personal_data(text: str) -> list:
     return _personal_data(_SAFE_PHONE.sub("", _SAFE_EMAIL.sub("", text)))
 
 
-def _reference_problem(ref: str, aliases: set, inputs: set):
-    """Описание ошибки в ссылке `input.<имя>` / `<alias>.<поле>` или None."""
+# Значения, которые подставляет исполнитель «Правки», а не сценарий: executor.user_id — id аккаунта сотрудника,
+# который нажимает кнопку (решение владельца 11.12: журнал правки называет дежурного). Только в fix.params.
+EXECUTOR_FIELDS = {"user_id"}
+
+
+def _reference_problem(ref: str, aliases: set, inputs: set, executor_ok: bool = False):
+    """Описание ошибки в ссылке `input.<имя>` / `<alias>.<поле>` / `executor.<поле>` или None."""
     m = _PARAM_REF.fullmatch(ref)
     if not m:
         return f"ссылка {ref!r} должна быть input.<имя> или <alias>.<поле>"
     name = m.group(1)
+    if name == "executor":
+        if not executor_ok:
+            return f"{ref}: executor.* подставляет исполнитель правки, только в fix.params"
+        return None if m.group(2) in EXECUTOR_FIELDS else f"{ref}: у исполнителя есть только executor.user_id"
     if name == "input":
         return None if m.group(2) in inputs else f"{ref}: вход не объявлен в inputs"
     return None if name in aliases else f"{ref}: нет шага с as: {name} раньше"
@@ -640,7 +649,7 @@ def _fix_problems(fix, query_ids: set, write_tables: set, aliases: set, inputs: 
         for name in sorted(sql_params(";".join(statements)) - set(fix.params)):
             problems.append(f"fix.sql: параметр :{name} не задан в fix.params")
     for key, ref in fix.params.items():
-        issue = _reference_problem(ref, aliases, inputs)
+        issue = _reference_problem(ref, aliases, inputs, executor_ok=True)
         if issue:
             problems.append(f"fix.params.{key}: {issue}")
     for issue in check_syntax(fix.expected_rows, aliases):
@@ -661,6 +670,8 @@ def check_scenario(s: Scenario, query_ids: set, write_tables: set, query_params:
     aliases = {st.alias for st in s.steps}
     if "input" in aliases:
         add("alias input зарезервирован под входы")
+    if "executor" in aliases:
+        add("alias executor зарезервирован под исполнителя правки")
     earlier = set()
     seen_queries = set()
     for i, step in enumerate(s.steps):

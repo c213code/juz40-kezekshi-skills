@@ -168,6 +168,14 @@ class RunTests(unittest.TestCase):
         r = run(S_FIX, "a@example.com", fake(STUDENT_AND_GROUPS))
         self.assertEqual(r.fix_params, {"student_id": "u1", "expected_rows": 1})
 
+    def test_fix_params_executor_placeholder(self):
+        s = make([Outcome("rows(student) == 1", "ок", "правка", "data", None,
+                          Fix("UPDATE x", {"student_id": "student.id", "duty_user_id": "executor.user_id"},
+                              ["x"], "pre", "rows(groups)", "ver")),
+                  Outcome("otherwise", None, "", None, "agent", None)])
+        r = run(s, "a@example.com", fake(STUDENT_AND_GROUPS))
+        self.assertEqual(r.fix_params, {"student_id": "u1", "duty_user_id": "<executor.user_id>", "expected_rows": 1})
+
     def test_wrongly_typed_value_goes_to_agent(self):
         s = make([Outcome("first(student).deleted == True", "удалён", "", None, None, None),
                   Outcome("otherwise", "живой", "", None, None, None)])

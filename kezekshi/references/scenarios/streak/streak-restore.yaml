@@ -41,7 +41,7 @@ outcomes:
     duty: "строки student_streaks нет: серия ученику не считалась (нет курса со звездой или ни одного расчёта дня); журнал — streak-days, разбор по 9-01"
   - when: "first(sb).can_waive_reason == 'ALREADY_WAIVED' and first(sb).gap_unwaived_days > 0 and first(plan).tail_ok == True and first(plan).head_uncovered == 0 and first(plan).chain_if_waived == first(plan).restore_to and first(plan).live_after_waive == True"
     answer: "Бұл белгілі ақау: бұрын қалпына келтірілген үзіліске жаңа өткізіп алған күн жалғасып, батырма бұғатталған. Жұлдызды {plan.restore_to} күнге өзіміз қалпына келтіреміз."
-    duty: "склейка (9-04, исход 3): к прощённым дням обрыва примкнули непрощённые {plan.unwaived_from|date}–{plan.gap_to|date}, у куратора «Бұл үзіліс бұрын қалпына келтірілген». «Правка» прощает их записью журнала от прежнего прощавшего ({plan.waived_by}, PLATFORM_ERROR) и ставит серию {plan.restore_to} (сейчас {plan.cur_streak}); кеш не сбрасывать — LiveStreakReader читает базу; ответ после"
+    duty: "склейка (9-04, исход 3): к прощённым дням обрыва примкнули непрощённые {plan.unwaived_from|date}–{plan.gap_to|date}, у куратора «Бұл үзіліс бұрын қалпына келтірілген». «Правка» прощает их записью журнала от имени дежурного, который нажимает кнопку (waived_by = его аккаунт, PLATFORM_ERROR; прежний прощавший — {plan.waived_by}) и ставит серию {plan.restore_to} (сейчас {plan.cur_streak}); кеш не сбрасывать — LiveStreakReader читает базу; ответ после"
     risk: data
     fix:
       sql: |
@@ -49,7 +49,7 @@ outcomes:
         INSERT INTO student_streak_waivers (id, created_at, updated_at, deleted, version, student_id, waived_by,
                waived_from, waived_to, waive_reason, waive_comment, streak_restored_to, waived_at)
         SELECT gen_random_uuid(), now() at time zone 'utc', now() at time zone 'utc', false, 0,
-               cast(:student_id as uuid), cast(:waived_by as uuid), cast(:unwaived_from as date), cast(:gap_to as date),
+               cast(:student_id as uuid), cast(:duty_user_id as uuid), cast(:unwaived_from as date), cast(:gap_to as date),
                'PLATFORM_ERROR', 'Техподдержка: склейка с прощённым обрывом', cast(:streak_before as integer),
                now() at time zone 'utc'
          WHERE NOT EXISTS (SELECT 1 FROM student_streak_waivers w
@@ -68,7 +68,7 @@ outcomes:
          WHERE student_id = cast(:student_id as uuid) AND NOT deleted
            AND current_streak = cast(:cur_streak as integer) AND current_streak < cast(:restore_to as integer);
         COMMIT;
-      params: {student_id: student.id, waived_by: plan.waived_by, unwaived_from: plan.unwaived_from, gap_to: plan.gap_to, streak_before: plan.streak_before, restore_to: plan.restore_to, cur_streak: plan.cur_streak}
+      params: {student_id: student.id, duty_user_id: executor.user_id, unwaived_from: plan.unwaived_from, gap_to: plan.gap_to, streak_before: plan.streak_before, restore_to: plan.restore_to, cur_streak: plan.cur_streak}
       tables: [student_streak_waivers, student_streak_days, student_streaks]
       precheck: streak-restore-plan
       expected_rows: "first(plan).total"
@@ -93,7 +93,7 @@ outcomes:
       verify: streak-last-break
   - when: "first(sb).can_waive_reason == 'ALREADY_WAIVED' and first(sb).gap_unwaived_days == 0 and first(plan).back_stop_recent == True and first(plan).head_uncovered == 0 and first(plan).counter_live == True"
     answer: "Соңғы үзіліс бұрын қалпына келтірілген, қазір жұлдыз {sb.current_streak} күн. Одан бұрынғы {plan.back_stop_date|date} күнгі үзілісті батырма қайтармайды, оны да қайтару керек болса, себебін жазыңыз."
-    duty: "последний обрыв прощён, счётчик верный; раньше есть непрощённый обрыв (закончился {plan.back_stop_date|date}), кнопка его не простит. Вернуть — только при уважительной причине, вручную по 9-04 «Правка» (дни раннего обрыва, v_by — куратор группы)"
+    duty: "последний обрыв прощён, счётчик верный; раньше есть непрощённый обрыв (закончился {plan.back_stop_date|date}), кнопка его не простит. Вернуть — только при уважительной причине, вручную по 9-04 «Правка» (дни раннего обрыва, v_by — аккаунт дежурного, который выполняет правку)"
     risk: data
   - when: "first(sb).can_waive_reason == 'ALREADY_WAIVED' and first(sb).gap_unwaived_days == 0 and first(sb).current_streak == first(sb).restore_to and first(plan).head_uncovered == 0 and first(plan).counter_live == True"
     answer: "Үзіліс бұрын қалпына келтірілген, қазір жұлдыз {sb.current_streak} күн, бұл дұрыс сан. Қалпына келтірілген күндер жұлдызға қосылмайды."

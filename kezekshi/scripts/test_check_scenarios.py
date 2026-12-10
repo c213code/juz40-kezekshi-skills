@@ -229,6 +229,20 @@ class CheckScenarioTests(unittest.TestCase):
         self.assertIn("ghost", text)
         self.assertIn("input.nothing", text)
 
+    def test_fix_params_executor_user_id(self):
+        sql = ("BEGIN;\nUPDATE group_students SET active = true, updated_by = cast(:duty_user_id as uuid)"
+               " WHERE student_id = :student_id;\nCOMMIT;")
+        fix = replace(FIX, sql=sql, params={"student_id": "student.id", "duty_user_id": "executor.user_id"})
+        s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", "data", None, fix), LAST)
+        self.assertEqual(check_scenario(s, QUERIES, {"group_students"}), [])
+        bad = replace(fix, params={"student_id": "student.id", "duty_user_id": "executor.name"})
+        s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", "data", None, bad), LAST)
+        self.assertIn("executor.user_id", joined(s, {"group_students"}))
+        step = replace(GOOD, steps=GOOD.steps + [Step("fix-precheck", "pre", {"user_id": "executor.user_id"})])
+        self.assertIn("только в fix.params", joined(step))
+        alias = replace(GOOD, steps=GOOD.steps + [Step("fix-precheck", "executor", {"student_id": "student.id"})])
+        self.assertIn("alias executor", joined(alias))
+
     def test_fix_expected_rows_syntax(self):
         fix = replace(FIX, expected_rows="rows(ghost)")
         s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", "data", None, fix), LAST)

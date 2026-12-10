@@ -7,7 +7,8 @@
 --                     обрыву примкнул новый пропуск); иначе правка склейки не годится;
 --           head_uncovered — прощённых (break_waived) дней обрыва без записи в журнале прощений: при > 0 серия на экране
 --                     не «мостит» обрыв (StreakContinuityResolver.isBridged читает журнал), правка не поможет;
---           waived_by — кто прощал этот обрыв раньше: последняя по waived_at запись журнала, пересекающая обрыв;
+--           waived_by — кто прощал этот обрыв раньше: последняя по waived_at запись журнала, пересекающая обрыв
+--             (для справки дежурному; запись «Правки» пишется от имени нажавшего кнопку, fix.params executor.user_id);
 --           streak_before — закрытые дни подряд до обрыва (streakBefore в StreakWaiveBreakAppService, пишется в журнал);
 --           restore_to — серия после прощения (restoredStreak), cur_streak — student_streaks.current_streak сейчас;
 --           back_stop_date, back_stop_recent — где остановилась цепочка до обрыва; recent = там непрощённый MISSED
