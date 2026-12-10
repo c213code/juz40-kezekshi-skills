@@ -83,13 +83,18 @@ def _apply_filter(value, flt: str | None, ref: str) -> str:
     raise FillError(f"{ref}: неизвестный фильтр |{flt}")
 
 
+def _is_empty(value) -> bool:
+    """None и пустая строка — пустое значение; 0 и False — нормальные."""
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
 def fill(template: str, results: dict[str, list[dict]], inputs: dict[str, str]) -> str:
     """Подставляет `{alias.поле}`, `{input.имя}` и фильтры `|date`, `|almaty`."""
     def sub(m: re.Match) -> str:
         alias, name, flt = m.groups()
         ref = f"{alias}.{name}"
         value = _lookup(alias, name, results, inputs)
-        if value is None or (isinstance(value, str) and not value.strip()):
+        if _is_empty(value):
             raise FillError(f"{ref}: пустое значение")
         return _apply_filter(value, flt, ref)
     return _PLACEHOLDER.sub(sub, template)
@@ -100,7 +105,7 @@ def _resolve_params(params: dict[str, str], results, inputs) -> dict[str, str]:
     for key, ref in params.items():
         alias, _, name = ref.partition(".")
         value = _lookup(alias, name, results, inputs)
-        if value is None:
+        if _is_empty(value):
             raise FillError(f"{ref}: пустое значение")
         out[key] = str(value)
     return out
@@ -141,8 +146,13 @@ def run(s: Scenario, text: str, execute: Executor) -> Result:
             if not evaluate(o.when, results):
                 continue
             if o.fallback:
-                return Result(s.id, i, None, o.duty, o.risk, o.fallback, None, results,
-                              f"исход {i}: {o.fallback}")
+                reason = f"исход {i}: {o.fallback}"
+                try:
+                    duty = fill(o.duty, results, inputs)
+                except FillError as e:
+                    duty = o.duty
+                    reason += f"; duty не заполнен: {e}"
+                return Result(s.id, i, None, duty, o.risk, o.fallback, None, results, reason)
             answer = fill(o.answer, results, inputs) if o.answer is not None else None
             duty = fill(o.duty, results, inputs)
             fix_params = None
@@ -154,4 +164,4 @@ def run(s: Scenario, text: str, execute: Executor) -> Result:
     except (ConditionError, FillError) as e:
         return agent(str(e), results)
     except Exception as e:  # исполнитель: любая ошибка -> дежурный, а не падение
-        return agent(f"ошибка исполнителя: {e}", results)
+        return agent(f"ошибка исполнителя: {type(e).__name__}: {e}", results)

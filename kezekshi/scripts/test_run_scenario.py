@@ -109,6 +109,40 @@ class RunTests(unittest.TestCase):
         self.assertEqual(r.fallback, "agent")
         self.assertIn("groups", r.reason)
 
+    def test_empty_string_param_goes_to_agent(self):
+        calls = []
+        r = run(S, "a@example.com", recording(calls, {"student-by-contact": [{"id": ""}]}))
+        self.assertEqual(r.fallback, "agent")
+        self.assertIn("student.id", r.reason)
+        self.assertEqual(len(calls), 1)
+
+    def test_zero_param_is_valid(self):
+        calls = []
+        run(S, "a@example.com", recording(calls, {"student-by-contact": [{"id": 0}],
+                                                 "groups-student-memberships": []}))
+        self.assertEqual(calls[1][1], {"student_id": "0"})
+
+    def test_empty_fix_param_goes_to_agent(self):
+        r = run(S_FIX, "a@example.com", fake({"student-by-contact": [{"id": "  "}],
+                                              "groups-student-memberships": []}))
+        self.assertEqual(r.fallback, "agent")
+
+    def test_fallback_duty_is_filled(self):
+        s = make([Outcome("otherwise", None, "проверь {student.id}", None, "agent", None)])
+        r = run(s, "a@example.com", fake(STUDENT_AND_GROUPS))
+        self.assertEqual((r.fallback, r.duty), ("agent", "проверь u1"))
+
+    def test_fallback_duty_fill_error_keeps_raw(self):
+        s = make([Outcome("otherwise", None, "группа {groups.name}", None, "agent", None)])
+        r = run(s, "a@example.com", fake({"student-by-contact": [U1], "groups-student-memberships": []}))
+        self.assertEqual((r.outcome, r.fallback, r.duty), (0, "agent", "группа {groups.name}"))
+        self.assertIn("groups", r.reason)
+
+    def test_duty_fill_error_goes_to_agent(self):
+        s = make([Outcome("otherwise", "ок", "группа {groups.name}", None, None, None)])
+        r = run(s, "a@example.com", fake({"student-by-contact": [U1], "groups-student-memberships": []}))
+        self.assertEqual((r.fallback, r.answer), ("agent", None))
+
     def test_param_missing_field_goes_to_agent(self):
         r = run(S, "a@example.com", fake({"student-by-contact": [{"x": 1}]}))
         self.assertEqual(r.fallback, "agent")
