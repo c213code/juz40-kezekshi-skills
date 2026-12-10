@@ -1,4 +1,4 @@
-text: a@example.com әдебтіл шықпай қалды, кім өшірді
+text: a@example.com комьюнити курсы тағы өшіп қалыпты, қосып бере аласыздар ма
 results:
   student-by-contact:
   - id: s1
@@ -13,8 +13,8 @@ results:
     parent_id: p1
     created_at: '2026-09-01T10:00:00'
   groups-move-state:
-  - active_groups: 1
-    grp: 1-топ
+  - active_groups: 0
+    grp: null
     dup_streams: 0
     dup_stream: null
     zertteu: 0
@@ -24,14 +24,14 @@ results:
     deleted_streams: 0
     del_stream: null
     lost_streams: 1
-    x_stream: SMART ҚАЗАН ӘДЕБИЕТ 11 СЫНЫП 2027
-    x_grp: 2-топ
-    x_time: '2026-12-08T07:30:00'
-    x_by_system: true
-    x_reason: PAYMENT
-    x_by: null
+    x_stream: COMMUNITY 2.0 ТАМЫЗ 2026
+    x_grp: 3-топ
+    x_time: '2026-12-01T12:00:00'
+    x_by_system: false
+    x_reason: STAFF
+    x_by: staff@example.com
     x_paid: false
     no_link_groups: 0
     no_link_grp: null
 expect:
-  outcome: 9
+  outcome: 12

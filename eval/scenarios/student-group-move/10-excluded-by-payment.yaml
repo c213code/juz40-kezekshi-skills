@@ -1,5 +1,4 @@
-text: a@example.com кураторда оқушы тізімінде шықпай тұр, бірақ тапсырмады бөлімінде
-  тұр
+text: a@example.com әдебтіл шықпай қалды, кім өшірді
 results:
   student-by-contact:
   - id: s1
@@ -24,15 +23,15 @@ results:
     z_by_system: null
     deleted_streams: 0
     del_stream: null
-    lost_streams: 0
-    x_stream: null
-    x_grp: null
-    x_time: null
-    x_by_system: null
-    x_reason: null
+    lost_streams: 1
+    x_stream: SMART ҚАЗАН ӘДЕБИЕТ 11 СЫНЫП 2027
+    x_grp: 2-топ
+    x_time: '2026-12-08T07:30:00'
+    x_by_system: true
+    x_reason: PAYMENT
     x_by: null
-    x_paid: null
-    no_link_groups: 1
-    no_link_grp: 1-топ
+    x_paid: false
+    no_link_groups: 0
+    no_link_grp: null
 expect:
-  outcome: 12
+  outcome: 10

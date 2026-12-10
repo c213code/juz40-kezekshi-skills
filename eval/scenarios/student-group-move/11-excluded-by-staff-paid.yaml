@@ -34,4 +34,4 @@ results:
     no_link_groups: 0
     no_link_grp: null
 expect:
-  outcome: 10
+  outcome: 11
