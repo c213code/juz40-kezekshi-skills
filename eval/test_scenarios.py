@@ -159,6 +159,35 @@ class RunFixturesTests(unittest.TestCase):
             self.assertIn("broken.yaml", problems[0])
 
 
+class RenderedAnswerTests(unittest.TestCase):
+    """Длина и число предложений ответа проверяются после подстановки, на значениях фикстуры."""
+
+    def one(self, name):
+        return ('text: "a@example.com сабақ ашылмай тұр"\n'
+                f'results: {{student-by-contact: [{{name: "{name}"}}]}}\nexpect: {{outcome: 1}}\n')
+
+    def test_long_value_makes_answer_too_long(self):
+        with tempfile.TemporaryDirectory() as d:
+            write(Path(d), "lessons-not-visible", "long", self.one("Ә" * 240))
+            problems = check_fixtures([make_scenario()], Path(d))
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("lessons-not-visible/long.yaml", problems[0])
+            self.assertIn("после подстановки", problems[0])
+            self.assertIn("250", problems[0])
+
+    def test_value_with_sentences_counted(self):
+        with tempfile.TemporaryDirectory() as d:
+            write(Path(d), "lessons-not-visible", "dots", self.one("Бір. Екі. Үш"))
+            problems = check_fixtures([make_scenario()], Path(d))
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("предложений", problems[0])
+
+    def test_short_answer_clean(self):
+        with tempfile.TemporaryDirectory() as d:
+            write(Path(d), "lessons-not-visible", "ok", self.one("Оқушы Тест"))
+            self.assertEqual(check_fixtures([make_scenario()], Path(d)), [])
+
+
 TWO = 'text: "a@example.com, b@example.com"\nresults: {}\nexpect: {fallback: agent, reason: "неоднозначный"}\n'
 
 

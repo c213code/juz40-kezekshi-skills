@@ -290,7 +290,7 @@ class CheckScenarioTests(unittest.TestCase):
         self.assertIn("вода в ответе", joined(s))
 
     def test_placeholder_dots_are_not_sentence_ends(self):
-        s = with_outcomes(Outcome("rows(student) == 0", "{student.name}, {student.email} табылды.",
+        s = with_outcomes(Outcome("rows(student) == 0", "{student.name}, {student.lastname} табылды.",
                                   "", None, None, None), LAST)
         self.assertEqual(check_scenario(s, QUERIES, set()), [])
 
@@ -316,6 +316,35 @@ class CheckScenarioTests(unittest.TestCase):
     def test_example_com_lookalike_rejected(self):
         s = replace(GOOD, examples=["user@example.com.evil.kz", "+77000000091"])
         self.assertIn("персональные данные", joined(s))
+
+    def test_fix_sql_param_missing_from_fix_params(self):
+        fix = replace(FIX, sql="BEGIN;\nUPDATE group_students SET active = true WHERE student_id = :student_id"
+                               " AND group_id = :group_id AND note <> ':not_a_param' AND x::text = 'a';\n"
+                               "-- :in_comment\nCOMMIT;")
+        s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", "data", None, fix), LAST)
+        problems = [p for p in check_scenario(s, QUERIES, {"group_students"}) if "fix.params" in p]
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(":group_id", problems[0])
+
+    def test_fix_precheck_and_verify_params_need_a_source(self):
+        s = with_outcomes(Outcome("rows(groups) == 0", "Қосылды.", "", "data", None, FIX), LAST)
+        qp = {"fix-precheck": {"student_id", "contact"}, "fix-verify": {"student_id", "day"}}
+        text = "\n".join(check_scenario(s, QUERIES, {"group_students"}, qp))
+        self.assertIn("fix.precheck: запросу fix-precheck нужен :contact", text)
+        self.assertIn("fix.verify: запросу fix-verify нужен :day", text)
+        qp_ok = {"fix-precheck": {"student_id"}, "fix-verify": set()}
+        self.assertEqual(check_scenario(s, QUERIES, {"group_students"}, qp_ok), [])
+
+    def test_contact_of_an_account_not_allowed_in_answer(self):
+        for field in ("username", "account", "phone_number", "parent_email", "hang_username", "mail"):
+            s = with_outcomes(Outcome("rows(groups) == 0", f"Төлем ({{student.{field}}}) аккаунтына түскен.",
+                                      f"аккаунт {{student.{field}}}", None, None, None), LAST)
+            out = joined(s)
+            self.assertIn(f"answer: подстановка {{student.{field}}}", out, field)
+            self.assertNotIn("duty: подстановка", out, field)
+        ok = with_outcomes(Outcome("rows(groups) == 0", "Нөмір {input.contact}, {student.accounts} аккаунт.",
+                                   "", None, None, None), LAST)
+        self.assertEqual(joined(ok), "")
 
     def test_input_alias_reserved(self):
         steps = [Step("student-by-contact", "input", {})]
@@ -421,6 +450,24 @@ class CheckTreeScenarioTests(unittest.TestCase):
         write(root, "scenarios/pay/a-one.yaml", YAML.format(id="a-one").replace("area: lessons", "area: pay"))
         write_scenario_index(root)
         self.assertTrue(any("повторяется" in v for v in check_tree(root)))
+
+    def test_tree_checks_precheck_params(self):
+        root = self.tree("a-one")
+        write(root, "queries/fix-check.sql", "-- id: fix-check\n-- params: :user_id, :day\n"
+                                              "select 1 where :user_id = :day::text")
+        s = YAML.format(id="a-one").replace(
+            "  - when: otherwise\n    fallback: agent\n",
+            "  - when: otherwise\n    risk: data\n    fallback: agent\n    fix:\n"
+            "      sql: \"BEGIN; UPDATE t SET a = 1 WHERE id = :user_id; COMMIT;\"\n"
+            "      params: {user_id: student.id}\n      tables: [t]\n"
+            "      precheck: fix-check\n      expected_rows: \"1\"\n"
+            "      verify: student-by-contact\n")
+        write(root, "scenarios/lessons/a-one.yaml", s)
+        write(root, "scenarios/write-tables.txt", "t\n")
+        write_scenario_index(root)
+        violations = check_tree(root)
+        self.assertTrue(any("fix.precheck: запросу fix-check нужен :day" in v for v in violations), violations)
+        self.assertFalse(any(":user_id" in v for v in violations), violations)
 
     def test_eval_scenarios_parameter_accepted(self):
         root = self.tree("a-one")

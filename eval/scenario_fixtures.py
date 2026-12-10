@@ -1,5 +1,8 @@
 """Фикстуры сценариев v3: загрузка, покрытие исходов, прогон через `run`.
 
+Готовый ответ (после подстановки значений фикстуры) проверяется теми же правилами,
+что и шаблон: не больше двух предложений и 250 символов, без воды.
+
 Фикстура — `eval/scenarios/<id сценария>/<имя>.yaml` с ключами `text`, `results`, `expect`
 (формат — в `eval/scenarios/README.md`, разбор — `kezekshi/scripts/fixture_format.py`). Исполнитель запросов строится из `results`:
 id запроса -> заранее заданные строки. Запроса нет в `results` — исполнитель падает,
@@ -12,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kezekshi" / "scripts"))
 
+from check_playbooks import _answer_problems  # noqa: E402
 from conditions import OTHERWISE  # noqa: E402
 from run_scenario import MISSING_CONTACT, run  # noqa: E402
 from fixture_format import Fixture, FixtureError, load_fixture  # noqa: E402,F401
@@ -89,7 +93,12 @@ def check_fixtures(scenarios: list[Scenario], fixtures_root: Path) -> list[str]:
             except FixtureError as e:
                 problems.append(str(e))
                 continue
-            bad = _mismatch(run(s, fixture.text, _executor(fixture.results)), fixture.expect)
+            result = run(s, fixture.text, _executor(fixture.results))
+            bad = _mismatch(result, fixture.expect)
             if bad:
                 problems.append(f"{name}: {bad}")
+            if result.answer and result.answer != MISSING_CONTACT:
+                # шаблон проверяет check_playbooks; здесь — готовый текст на значениях фикстуры
+                for issue in _answer_problems(result.answer):
+                    problems.append(f"{name}: ответ после подстановки: {issue}")
     return problems

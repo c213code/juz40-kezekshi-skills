@@ -391,6 +391,9 @@ FIX_FUNCTIONS = {"now", "coalesce", "lower", "upper", "trim", "nullif", "greates
 FIX_KEYWORDS = {"in", "values", "exists", "any", "all", "and", "or", "not", "select", "from", "where",
                 "on", "as", "join", "using", "case", "when", "then", "else", "over"}
 # В сценариях разрешены обезличенные почты и телефоны; в плейбуках по-прежнему нельзя.
+_SQL_PARAM = re.compile(r"(?<![:\w]):([A-Za-z_]\w*)")
+# поле с логином, почтой или телефоном аккаунта: в «Ответ в чат» нельзя (чужой контакт), только в duty
+_CONTACT_FIELD = re.compile(r"(?:^|_)(?:username|login|email|mail|phone|phone_number|account|contact|iin)$")
 _SAFE_EMAIL = re.compile(r"[\w.+-]+@example\.com(?![\w.-])")
 _SAFE_PHONE = re.compile(r"\+7700000000[\dX](?!\d)")
 _SCENARIO_ROW = re.compile(r"^\| ([\w-]+) \| ")
@@ -402,6 +405,22 @@ def read_write_tables(path: Path) -> set:
         return set()
     lines = (l.strip() for l in Path(path).read_text(encoding="utf-8").splitlines())
     return {l for l in lines if l and not l.startswith("#")}
+
+
+def sql_params(sql: str) -> set:
+    """Имена `:параметров` в SQL без комментариев и строк в кавычках (`::тип` — не параметр)."""
+    return set(_SQL_PARAM.findall(_SQL_LITERAL.sub("''", _SQL_COMMENT.sub("", sql))))
+
+
+def _answer_contact_problems(answer: str) -> list:
+    """Подстановки логина, почты или телефона аккаунта в ответе (вход `input.*` — из обращения, можно)."""
+    problems = []
+    for body in _FILL_BRACES.findall(answer):
+        m = _FILL_BODY.fullmatch(body)
+        if m and m.group(1) != "input" and _CONTACT_FIELD.search(m.group(2)):
+            problems.append(f"подстановка {{{body}}}: логин, почта или телефон аккаунта в ответ не идут, "
+                            "только в duty")
+    return problems
 
 
 def _scenario_personal_data(text: str) -> list:
@@ -548,11 +567,19 @@ def _fix_sql_problems(sql: str, tables: list, write_tables: set) -> list:
     return problems
 
 
-def _fix_problems(fix, query_ids: set, write_tables: set, aliases: set, inputs: set) -> list:
+def _fix_problems(fix, query_ids: set, write_tables: set, aliases: set, inputs: set,
+                  query_params: dict | None = None) -> list:
     problems = []
     for key, query in (("precheck", fix.precheck), ("verify", fix.verify)):
         if query not in query_ids:
             problems.append(f"fix.{key}: запроса {query} нет в references/queries")
+        elif query_params is not None:
+            for name in sorted(query_params.get(query, set()) - set(fix.params)):
+                problems.append(f"fix.{key}: запросу {query} нужен :{name}, его нет в fix.params")
+    statements, error = _fix_statements(fix.sql)
+    if not error:
+        for name in sorted(sql_params(";".join(statements)) - set(fix.params)):
+            problems.append(f"fix.sql: параметр :{name} не задан в fix.params")
     for key, ref in fix.params.items():
         issue = _reference_problem(ref, aliases, inputs)
         if issue:
@@ -563,7 +590,7 @@ def _fix_problems(fix, query_ids: set, write_tables: set, aliases: set, inputs: 
     return problems
 
 
-def check_scenario(s: Scenario, query_ids: set, write_tables: set) -> list:
+def check_scenario(s: Scenario, query_ids: set, write_tables: set, query_params: dict | None = None) -> list:
     """Смысловые правила сценария v3; формат уже проверил `scenario.load`."""
     name = f"scenarios/{s.area}/{s.id}.yaml"
     out = []
@@ -606,7 +633,7 @@ def check_scenario(s: Scenario, query_ids: set, write_tables: set) -> list:
         if o.fix is not None:
             if o.risk != "data":
                 add("fix требует risk: data", where)
-            for issue in _fix_problems(o.fix, query_ids, write_tables, aliases, inputs):
+            for issue in _fix_problems(o.fix, query_ids, write_tables, aliases, inputs, query_params):
                 add(issue, where)
         for field, text in (("answer", o.answer), ("duty", o.duty)):
             if not text:
@@ -618,6 +645,8 @@ def check_scenario(s: Scenario, query_ids: set, write_tables: set) -> list:
         if o.answer is not None:
             for issue in _answer_problems(o.answer):
                 add(issue, where)
+            for issue in _answer_contact_problems(o.answer):
+                add(f"answer: {issue}", where)
     for i, example in enumerate(s.examples):
         for kind in _scenario_personal_data(example):
             add(f"персональные данные ({kind}), заменить заглушкой", f"examples[{i}]")
@@ -628,6 +657,8 @@ def _check_scenarios(root: Path, query_ids: set) -> list:
     folder = root / "scenarios"
     if not folder.is_dir():
         return []
+    query_params = {q: sql_params((root / "queries" / f"{q}.sql").read_text(encoding="utf-8"))
+                    for q in query_ids}
     violations, loaded = [], []
     write_tables = read_write_tables(folder / "write-tables.txt")
     paths = sorted(folder.glob("*/*.yaml"))
@@ -641,7 +672,7 @@ def _check_scenarios(root: Path, query_ids: set) -> list:
         if s.id in seen:
             violations.append(f"scenarios/{s.area}/{s.id}.yaml:1: id {s.id} повторяется (уже есть в {seen[s.id]})")
         seen.setdefault(s.id, s.area)
-        violations.extend(check_scenario(s, query_ids, write_tables))
+        violations.extend(check_scenario(s, query_ids, write_tables, query_params))
 
     index = folder / "INDEX.md"
     if not paths and not index.exists():

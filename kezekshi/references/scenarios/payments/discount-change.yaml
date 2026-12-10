@@ -53,7 +53,7 @@ outcomes:
         UPDATE discount_user_details SET deleted = true, updated_at = now() at time zone 'utc', version = version + 1
          WHERE id = :dud_id AND student_id IS NULL AND NOT deleted AND username = :dud_username;
         COMMIT;
-      params: {dud_id: disc.hang_id, dud_username: disc.hang_username}
+      params: {dud_id: disc.hang_id, dud_username: disc.hang_username, contact: input.contact}
       tables: [discount_user_details]
       precheck: discounts-student-state
       expected_rows: "first(disc).hang_count"

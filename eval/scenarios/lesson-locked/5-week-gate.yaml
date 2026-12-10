@@ -15,7 +15,7 @@ results:
   lessons-locks-state:
   - active_groups: 3
     gate_unfinished: 1
-    gate_course: Биология SMART
+    gate_course: Математикалық сауаттылық SMART
     gate_lesson: №2 ПРАКТИКАЛЫҚ САБАҚ
     gate_unlock: '2026-12-15T17:00:00'
     theory_unfinished: 0
