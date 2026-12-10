@@ -33,7 +33,8 @@ verified: {date: "2026-12-10"}
 
 Обязательные поля: `id`, `title`, `area`, `signs`, `steps`, `outcomes`. Необязательные: `inputs`, `examples`, `verified`.
 
-- `inputs.<имя>`: `from: text`, `kind` из `email`, `phone`, `email_or_phone`, `uuid`, `required` (по умолчанию `true`).
+- `inputs.<имя>`: `from: text`, `kind` из `email`, `phone`, `email_or_phone`, `uuid`, `lesson`, `required` (по умолчанию `true`).
+  `lesson` — id урока: второй uuid из ссылки juz40-edu.kz вида `…/course/<курс>/<урок>` или `…/methodologist-mode/<курс>/<урок>`, либо «голый» uuid; uuid из shorturl, банка вопросов и параметров ссылки не считаются.
 - `steps`: `query` — имя запроса, `as` — алиас результата (уникальный), `params` — значения параметров запроса: `input.<имя>` или `<alias>.<поле>` (поле первой строки).
 - `outcomes`: проверяются по порядку, срабатывает первый подходящий. Последний — всегда `when: otherwise`. Поля: `when`, `answer`, `duty`, `risk`, `fallback`, `fix`.
 - `fix` (раздел «Правка», выполняется кнопкой): `sql`, `params`, `tables`, `precheck` (id запроса-предпроверки), `expected_rows` (выражение условия, дающее число), `verify` (id проверочного запроса).

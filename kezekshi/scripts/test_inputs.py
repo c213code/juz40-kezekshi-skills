@@ -94,5 +94,67 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(extract("", CONTACT), {"contact": []})
 
 
+C = "11111111-2222-3333-4444-555555555555"
+L = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+L2 = "99999999-8888-7777-6666-555555555555"
+T = "12345678-1234-1234-1234-123456789abc"
+HOST = "https://juz40-edu.kz"
+LESSON = [InputSpec("lesson", "lesson", False)]
+
+
+def lesson(text):
+    return extract(text, LESSON)["lesson"]
+
+
+class LessonKindTest(unittest.TestCase):
+    def test_methodist_link(self):
+        self.assertEqual(lesson(f"{HOST}/methodist/course/{C}/{L}"), [L])
+
+    def test_options_and_query(self):
+        self.assertEqual(lesson(f"{HOST}/methodist/course/{C}/{L}/options"), [L])
+        self.assertEqual(
+            lesson(f"{HOST}/methodist/course/{C}/{L}?themeId={T}&month=1&week=2"), [L])
+
+    def test_methodologist_mode(self):
+        self.assertEqual(
+            lesson(f"{HOST}/headTeacher/subjects/{T}/{C}/methodologist-mode/{C}/{L}"), [L])
+
+    def test_host_variants(self):
+        for host in ("http://juz40-edu.kz", "https://www.juz40-edu.kz", "juz40-edu.kz"):
+            self.assertEqual(lesson(f"{host}/methodist/course/{C}/{L}"), [L], host)
+
+    def test_not_a_lesson(self):
+        self.assertEqual(lesson(f"{HOST}/shorturl/{L}"), [])
+        self.assertEqual(lesson(f"{HOST}/methodist/quiz-bank/{C}/{L}"), [])
+        self.assertEqual(lesson(f"{HOST}/methodist/quiz-bank/{C}/variants/{L}"), [])
+        self.assertEqual(lesson(f"https://example.com/course/{C}/{L}"), [])
+        self.assertEqual(lesson(f"{HOST}/methodist/page?lessonId={L}"), [])
+
+    def test_bare_uuid(self):
+        self.assertEqual(lesson(f"урок {L} не открывается"), [L])
+
+    def test_bare_plus_other_link(self):
+        self.assertEqual(lesson(f"{L} и {HOST}/methodist/course/{C}/{L2}"), [L, L2])
+
+    def test_same_lesson_link_and_bare(self):
+        self.assertEqual(lesson(f"{HOST}/methodist/course/{C}/{L} это {L}"), [L])
+
+    def test_uppercase(self):
+        self.assertEqual(lesson(f"{HOST}/methodist/course/{C.upper()}/{L.upper()}"), [L])
+
+    def test_uuid_kind_unchanged(self):
+        got = extract(f"{HOST}/methodist/course/{C}/{L}", [InputSpec("u", "uuid", True)])
+        self.assertEqual(got["u"], [C, L])
+
+    def test_phone_and_link(self):
+        text = f"8 701 123 45 67 {HOST}/methodist/course/{C}/{L}"
+        got = extract(text, [InputSpec("p", "phone", True), InputSpec("lesson", "lesson", False)])
+        self.assertEqual(got, {"p": ["+77011234567"], "lesson": [L]})
+
+    def test_url_uuid_digits_not_phone(self):
+        got = extract(f"{HOST}/shorturl/87011234-1234-1234-1234-123456789012", CONTACT)
+        self.assertEqual(got["contact"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

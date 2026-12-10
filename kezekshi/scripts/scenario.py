@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-INPUT_KINDS = {"email", "phone", "email_or_phone", "uuid"}
+INPUT_KINDS = {"email", "phone", "email_or_phone", "uuid", "lesson"}
 INPUT_SOURCES = {"text"}
 FALLBACKS = {"agent"}
 

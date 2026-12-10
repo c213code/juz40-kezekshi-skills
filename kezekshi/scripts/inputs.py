@@ -1,4 +1,4 @@
-"""Входные данные из текста обращения: email, телефон, uuid.
+"""Входные данные из текста обращения: email, телефон, uuid, lesson (id урока из ссылки).
 
 extract возвращает ВСЕ различные значения в порядке появления и никогда не
 выбирает одно: решение «0 — нужен контакт, >1 — неоднозначно» принимает раннер.
@@ -8,9 +8,16 @@ import re
 from scenario import InputSpec
 
 _EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}")
-_UUID = re.compile(
-    r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
-    r"[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(?![0-9A-Fa-f])")
+_UUID_CORE = (r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
+              r"[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
+_UUID = re.compile(r"(?<![0-9A-Fa-f])" + _UUID_CORE + r"(?![0-9A-Fa-f])")
+# Ссылка: своя (juz40-edu.kz, со схемой или без, www необязательно) или любая другая http(s).
+_URL = re.compile(r"(?<![\w.\-])(?:https?://)?(?:www\.)?juz40-edu\.kz(?![\w.\-])\S*|https?://\S+", re.I)
+_OWN_HOST = re.compile(r"^(?:https?://)?(?:www\.)?juz40-edu\.kz(?![\w.\-])", re.I)
+# Урок в пути ссылки: .../course/<курс>/<урок> или .../methodologist-mode/<курс>/<урок>.
+_LESSON_PATH = re.compile(
+    r"/(?:course|methodologist-mode)/" + _UUID_CORE + r"/(" + _UUID_CORE + r")(?![0-9A-Fa-f])",
+    re.I)
 # 8/7/+7, затем 10 цифр с необязательными разделителями; либо 10 цифр на 7 без префикса.
 # Буква перед номером допустима («тел8701...»), цифра и «+» перед 8/7 без плюса — нет.
 _PHONE = re.compile(
@@ -23,6 +30,7 @@ _KINDS = {
     "phone": ("phone",),
     "email_or_phone": ("email", "phone"),
     "uuid": ("uuid",),
+    "lesson": ("lesson",),
 }
 
 
@@ -41,10 +49,21 @@ def normalize_phone(raw: str) -> str | None:
 def _scan(text: str) -> list[tuple[int, str, str]]:
     """Находки (позиция, тип, значение); email и uuid вырезаются до поиска телефонов."""
     found = []
+    # uuid из ссылок: урок берём только из пути «курс/урок» своей ссылки, остальные ссылки
+    # (shorturl, банк вопросов, параметры запроса, чужие сайты) для типа lesson не считаются.
+    url_spans = []
+    for m in _URL.finditer(text):
+        url_spans.append((m.start(), m.end()))
+        if _OWN_HOST.match(m.group(0)):
+            path = re.split(r"[?#]", m.group(0), maxsplit=1)[0]
+            for lm in _LESSON_PATH.finditer(path):
+                found.append((m.start() + lm.start(1), "lesson", lm.group(1).lower()))
     for kind, rx in (("email", _EMAIL), ("uuid", _UUID)):
         for m in rx.finditer(text):
             value = m.group(0).lower()
             found.append((m.start(), kind, value))
+            if kind == "uuid" and not any(a <= m.start() < b for a, b in url_spans):
+                found.append((m.start(), "lesson", value))
             text = text[:m.start()] + " " * len(m.group(0)) + text[m.end():]
     for m in _PHONE.finditer(text):
         phone = normalize_phone(m.group(0))
