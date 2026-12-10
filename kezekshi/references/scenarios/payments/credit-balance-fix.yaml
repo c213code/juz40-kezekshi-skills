@@ -45,7 +45,7 @@ outcomes:
     risk: money
   - when: "first(state).live_credit > 0"
     answer: "Оқушының балансында {state.live_credit} ₸ кредит бар, ол келесі төлемде өзі шегеріледі. Тағы қосу керек болса, себебін жазыңыз."
-    duty: "последний кредит — {credits.type}, источник {credits.origin} (MANAGER_REFUND — возврат менеджера кредитом, CREDIT_SHARE_REFUND — возврат доли, оплаченной кредитом, RENEWAL_EXCESS — излишек предоплаты продления, MANUAL_GRANT — SQL 1-01, DIRECT_SQL — вставлен в БД, 1-04). Начислить второй — только с причиной, SQL 1-01 «Правка»; убрать REFUND_CREDIT — письменное решение менеджера, SQL 1-02 «Правка»"
+    duty: "последний кредит — {credits.type}, источник {credits.origin} (MANAGER_REFUND — возврат менеджера кредитом по заявке, CREDIT_SHARE_REFUND — возврат доли, оплаченной кредитом, RENEWAL_EXCESS — излишек предоплаты продления, FORGIVEN_RESTORE — списанное вернул админ, PAYMENT_TRANSFER — перенос оплаты другого ученика, PAST_MONTH_CREDIT — оплата прошедшего месяца в кредит, MANUAL_SQL — SQL 1-01, STAFF_OTHER — сотрудник, носителя нет, DIRECT_SQL — вставлен в БД, 1-04). Начислить второй — только с причиной, SQL 1-01 «Правка»; убрать REFUND_CREDIT — письменное решение менеджера, SQL 1-02 «Правка»"
     risk: money
   - when: "first(state).forgiven_net > 0"
     answer: "Оқушының {state.forgiven_net} ₸ есептен шығарылған ақшасы бар, оны әкімші балансқа кредит етіп қайтара алады."

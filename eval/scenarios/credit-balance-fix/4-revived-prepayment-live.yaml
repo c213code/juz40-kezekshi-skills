@@ -26,7 +26,7 @@ results:
     amount: 5000
     remaining: 5000
     created_almaty: '2026-12-10T12:00:00'
-    expires_almaty: '2026-12-13T23:59:59'
+    expires_almaty: '2026-12-15T23:59:59'
     consumed_almaty: null
     status: LIVE
     origin: REVIVED_PREPAYMENT
