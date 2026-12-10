@@ -159,10 +159,68 @@ class RunFixturesTests(unittest.TestCase):
             self.assertIn("broken.yaml", problems[0])
 
 
+TWO = 'text: "a@example.com, b@example.com"\nresults: {}\nexpect: {fallback: agent, reason: "неоднозначный"}\n'
+
+
+class FallbackReasonTests(unittest.TestCase):
+    def test_reason_matches(self):
+        with tempfile.TemporaryDirectory() as d:
+            write(Path(d), "lessons-not-visible", "two", TWO)
+            self.assertEqual(check_fixtures([make_scenario()], Path(d)), [])
+
+    def test_reason_mismatch_reported(self):
+        with tempfile.TemporaryDirectory() as d:
+            write(Path(d), "lessons-not-visible", "two", TWO.replace("неоднозначный", "ошибка исполнителя"))
+            problems = check_fixtures([make_scenario()], Path(d))
+            self.assertEqual(len(problems), 1)
+            self.assertIn("причина fallback не содержит", problems[0])
+
+    def test_reason_only_with_fallback(self):
+        with tempfile.TemporaryDirectory() as d:
+            for bad in ("{outcome: 0, reason: x}", "{missing_contact: true, reason: x}", "{reason: x}",
+                        "{fallback: agent, reason: ''}"):
+                with self.assertRaises(FixtureError, msg=bad):
+                    load_fixture(write(Path(d), "s", "f", f'text: "x"\nresults: {{}}\nexpect: {bad}\n'))
+
+
+class FixtureTreeChecksTests(unittest.TestCase):
+    def check(self, files, scenario_ids=("known",)):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "kezekshi" / "references"
+            for sid in scenario_ids:
+                (root / "scenarios" / "area").mkdir(parents=True, exist_ok=True)
+                (root / "scenarios" / "area" / f"{sid}.yaml").write_text("x", encoding="utf-8")
+            ev = Path(d) / "eval" / "scenarios"
+            for rel, body in files.items():
+                (ev / rel).parent.mkdir(parents=True, exist_ok=True)
+                (ev / rel).write_text(body, encoding="utf-8")
+            return [l for l in check_tree(root, ev) if "eval/scenarios" in l]
+
+    def test_clean(self):
+        self.assertEqual(self.check({"README.md": "#", "known/a.yaml": NO_ACCOUNT}), [])
+
+    def test_bad_structure_names_file(self):
+        out = "\n".join(self.check({"known/a.yaml": "text: 1\n"}))
+        self.assertIn("eval/scenarios/known/a.yaml", out)
+
+    def test_unknown_folder(self):
+        out = "\n".join(self.check({"ghost/a.yaml": NO_ACCOUNT}))
+        self.assertIn("eval/scenarios/ghost/a.yaml", out)
+        self.assertIn("нет сценария", out)
+
+    def test_stray_files(self):
+        out = self.check({"known/a.yml": NO_ACCOUNT, "known/deep/b.yaml": NO_ACCOUNT,
+                          "top.yaml": NO_ACCOUNT, "NOTES.md": "x"})
+        self.assertEqual(len(out), 4)
+        self.assertTrue(all("лишний файл" in l for l in out))
+
+
 class FixturePiiTests(unittest.TestCase):
     def tree(self, d, body):
         root = Path(d) / "kezekshi" / "references"
         root.mkdir(parents=True)
+        (root / "scenarios" / "area").mkdir(parents=True)
+        (root / "scenarios" / "area" / "s.yaml").write_text("x", encoding="utf-8")
         eval_dir = Path(d) / "eval" / "scenarios"
         write(eval_dir, "s", "f", body)
         return root, eval_dir
@@ -170,12 +228,12 @@ class FixturePiiTests(unittest.TestCase):
     def test_masked_pii_allowed(self):
         with tempfile.TemporaryDirectory() as d:
             root, ev = self.tree(d, 'text: "a@example.com +77000000001"\nresults: {}\nexpect: {outcome: 0}\n')
-            self.assertEqual(check_tree(root, ev), [])
+            self.assertEqual([l for l in check_tree(root, ev) if l.startswith("eval/")], [])
 
     def test_real_pii_names_fixture_file(self):
         with tempfile.TemporaryDirectory() as d:
             root, ev = self.tree(d, 'text: "ivan@gmail.com +77011234567"\nresults: {}\nexpect: {outcome: 0}\n')
-            out = "\n".join(check_tree(root, ev))
+            out = "\n".join(l for l in check_tree(root, ev) if l.startswith("eval/"))
             self.assertIn("s/f.yaml", out)
             self.assertIn("почта", out)
             self.assertIn("телефон", out)

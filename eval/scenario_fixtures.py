@@ -1,84 +1,21 @@
 """Фикстуры сценариев v3: загрузка, покрытие исходов, прогон через `run`.
 
 Фикстура — `eval/scenarios/<id сценария>/<имя>.yaml` с ключами `text`, `results`, `expect`
-(формат — в `eval/scenarios/README.md`). Исполнитель запросов строится из `results`:
+(формат — в `eval/scenarios/README.md`, разбор — `kezekshi/scripts/fixture_format.py`). Исполнитель запросов строится из `results`:
 id запроса -> заранее заданные строки. Запроса нет в `results` — исполнитель падает,
 `run` превращает это в `fallback: agent`.
 """
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass
 from pathlib import Path
-
-import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kezekshi" / "scripts"))
 
 from conditions import OTHERWISE  # noqa: E402
 from run_scenario import MISSING_CONTACT, run  # noqa: E402
-from scenario import FALLBACKS, Scenario  # noqa: E402
-
-KEYS = {"text", "results", "expect"}
-
-
-class FixtureError(Exception):
-    """Фикстура не прошла проверку формата."""
-
-
-@dataclass
-class Fixture:
-    path: Path
-    text: str
-    results: dict[str, list[dict]]
-    expect: dict
-
-
-def _fail(path: Path, msg: str):
-    raise FixtureError(f"{path.parent.name}/{path.name}: {msg}")
-
-
-def _check_expect(path: Path, expect) -> dict:
-    if not isinstance(expect, dict) or len(expect) != 1:
-        _fail(path, "expect: ровно один ключ из outcome, fallback, missing_contact")
-    key, value = next(iter(expect.items()))
-    if key == "outcome":
-        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            _fail(path, "expect.outcome: ожидается номер исхода (целое, от 0)")
-    elif key == "fallback":
-        if value not in FALLBACKS:
-            _fail(path, f"expect.fallback: допустимо {sorted(FALLBACKS)}")
-    elif key == "missing_contact":
-        if value is not True:
-            _fail(path, "expect.missing_contact: допустимо только true")
-    else:
-        _fail(path, f"expect.{key}: неизвестный ключ (outcome, fallback, missing_contact)")
-    return expect
-
-
-def load_fixture(path: Path) -> Fixture:
-    path = Path(path)
-    try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as e:
-        _fail(path, f"не YAML: {e}")
-    if not isinstance(raw, dict):
-        _fail(path, "ожидается словарь")
-    for key in raw:
-        if key not in KEYS:
-            _fail(path, f"{key}: неизвестный ключ")
-    for key in sorted(KEYS):
-        if key not in raw:
-            _fail(path, f"{key}: обязательное поле отсутствует")
-    if not isinstance(raw["text"], str):
-        _fail(path, "text: ожидается строка")
-    results = raw["results"]
-    if not isinstance(results, dict) or not all(
-        isinstance(rows, list) and all(isinstance(r, dict) for r in rows) for rows in results.values()
-    ):
-        _fail(path, "results: ожидается словарь «id запроса -> список строк-словарей»")
-    return Fixture(path, raw["text"], results, _check_expect(path, raw["expect"]))
-
+from fixture_format import Fixture, FixtureError, load_fixture  # noqa: E402,F401
+from scenario import Scenario  # noqa: E402
 
 def _paths(fixtures_root: Path, scenario_id: str) -> list[Path]:
     return sorted((Path(fixtures_root) / scenario_id).glob("*.yaml"))
@@ -134,6 +71,8 @@ def _mismatch(result, expect: dict) -> str | None:
     elif "fallback" in expect:
         if result.fallback != expect["fallback"]:
             return f"ожидался fallback {expect['fallback']}, получен {result.fallback} (исход {result.outcome})"
+        if expect.get("reason") and expect["reason"] not in result.reason:
+            return f"причина fallback не содержит {expect['reason']!r}: {result.reason!r}"
     elif result.answer != MISSING_CONTACT or result.outcome is not None:
         return f"ожидалась просьба прислать логин, получено: исход {result.outcome}, fallback {result.fallback}"
     return None

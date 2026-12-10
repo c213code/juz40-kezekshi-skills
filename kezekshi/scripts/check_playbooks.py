@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from build_playbooks import (  # noqa: E402
     FIELDS, SCENARIO_INDEX_HEAD, has_field, read_front_matter, scenario_row)
 from conditions import check_syntax  # noqa: E402
+from fixture_format import FixtureError, load_fixture  # noqa: E402
 from scenario import Scenario, ScenarioError, load as load_scenario  # noqa: E402
 
 AUXILIARY = {"pitfalls.md", "glossary.md", "INDEX.md"}
@@ -659,13 +660,31 @@ def _check_scenarios(root: Path, query_ids: set) -> list:
     return violations
 
 
-def _check_fixture_pii(folder: Path | None) -> list:
-    """Персональные данные в фикстурах `eval/scenarios/<id>/*.yaml` (заглушки разрешены)."""
+def _check_fixtures_tree(folder: Path | None, scenario_ids: set) -> list:
+    """Фикстуры `eval/scenarios`: лишние файлы, неизвестные папки, формат, персональные данные.
+
+    Сами фикстуры не прогоняются — это делают тесты eval.
+    """
     if folder is None or not Path(folder).is_dir():
         return []
+    folder = Path(folder)
     out = []
-    for path in sorted(Path(folder).glob("*/*.yaml")):
-        name = f"eval/scenarios/{path.parent.name}/{path.name}"
+    for path in sorted(folder.rglob("*")):
+        if path.is_dir():
+            continue
+        rel = path.relative_to(folder)
+        name = f"eval/scenarios/{rel.as_posix()}"
+        if len(rel.parts) == 1 and path.name == "README.md":
+            continue
+        if len(rel.parts) != 2 or path.suffix != ".yaml":
+            out.append(f"{name}:1: лишний файл: фикстуры — только <id сценария>/<имя>.yaml")
+            continue
+        if rel.parts[0] not in scenario_ids:
+            out.append(f"{name}:1: нет сценария с id {rel.parts[0]}")
+        try:
+            load_fixture(path)
+        except FixtureError as e:
+            out.append(f"{name}:1: {e}")
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             for kind in _scenario_personal_data(line):
                 out.append(f"{name}:{number}: персональные данные ({kind}), заменить заглушкой")
@@ -695,7 +714,8 @@ def check_tree(root: Path, eval_scenarios: Path | None = None) -> list:
                 violations.append(f"{relative}:1: section в шапке ({section}) не совпадает с папкой")
 
     violations.extend(_check_scenarios(root, queries))
-    violations.extend(_check_fixture_pii(eval_scenarios))
+    scenario_ids = {p.stem for p in (root / "scenarios").glob("*/*.yaml")}
+    violations.extend(_check_fixtures_tree(eval_scenarios, scenario_ids))
 
     if not playbooks.is_dir():
         return violations
