@@ -11,8 +11,12 @@
 --             в удалённой группе) и живой записи в потоке нет; del_stream — пример;
 --           lost_streams — незавершённых потоков, где за 30 дней его исключили и живой записи в потоке нет;
 --             x_stream, x_grp, x_time, x_by_system, x_by, x_paid — из одной (последней) такой записи: поток, группа,
---             когда (UTC), исключила ли оплата (excluded_by пуст: «Төлемді түзету», возврат, перенос денег),
---             кто исключил (логин сотрудника), есть ли у потока связка успешной оплаты;
+--             когда (UTC), исключила ли система (excluded_by пуст), кто исключил (логин сотрудника), есть ли у потока
+--             связка успешной оплаты; x_reason — причина: STAFF — сотрудник; OPEN_WEEK — поток типа OPEN_WEEK, шедулер
+--             снял после пробной недели (SoftRegistrationCleanupScheduler.removeExpiredOpenWeekStudents);
+--             BOOKING — по потоку была только бронь, бронь погашена или сгорела (StudentCreditService
+--             .leaveUnpaidBookedGroups, как StudentCreditRepository.unpaidBookedStreamIds: нет SUCCESS-связки
+--             не-брони); PAYMENT — иначе (форма «Төлемді түзету», возврат, перенос денег, кредит);
 --           no_link_groups — живых кураторских групп, где у ученика нет связки оплаты с потоком: такого ученика
 --             куратор не видит в «Оқушылар» (UserRepository.findStudentsBoughtDateByGroupIdAndStudentIds,
 --             inner join на payment_histories_streams), no_link_grp — пример.
@@ -22,7 +26,7 @@
 with r as (
     select gs.group_id, gs.added_to_group_time, gs.added_by, gs.excluded_from_group_time, gs.excluded_by,
            g.name as grp, g.deleted as group_deleted, g.stream_id, g.name = 'Зерттеу' as is_zertteu,
-           s.name as stream, s.is_course_finished,
+           s.name as stream, s.is_course_finished, s.type as stream_type,
            exists (select 1 from payment_histories ph
                      join payment_histories_streams phs on phs.payment_history_id = ph.id
                     where ph.student_id = :student_id and phs.stream_id = g.stream_id
@@ -85,6 +89,19 @@ select (select count(*) from live where not live.is_zertteu) as active_groups,
        (select x.grp from x) as x_grp,
        (select x.excluded_from_group_time from x) as x_time,
        (select x.excluded_by is null from x) as x_by_system,
+       (select case when x.excluded_by is not null then 'STAFF'
+                    when x.stream_type = 'OPEN_WEEK' then 'OPEN_WEEK'
+                    when exists (select 1 from student_credits sc
+                                   join payment_histories_streams l on l.payment_history_id = sc.source_payment_id
+                                  where sc.student_id = :student_id and sc.type = 'BOOKING'
+                                    and sc.consumed_at is not null and l.stream_id = x.stream_id)
+                         and not exists (select 1 from payment_histories_streams l2
+                                           join payment_histories p2 on p2.id = l2.payment_history_id
+                                          where l2.stream_id = x.stream_id and p2.student_id = :student_id
+                                            and p2.status = 'SUCCESS'
+                                            and p2.prepayment_kind is distinct from 'BOOKING') then 'BOOKING'
+                    else 'PAYMENT' end
+          from x) as x_reason,
        (select u.username from x join users u on u.id = x.excluded_by) as x_by,
        (select x.has_link from x) as x_paid,
        (select count(*) from nolink) as no_link_groups,

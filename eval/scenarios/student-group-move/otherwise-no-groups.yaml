@@ -28,10 +28,11 @@ results:
     x_grp: null
     x_time: null
     x_by_system: null
+    x_reason: null
     x_by: null
     x_paid: null
     no_link_groups: 0
     no_link_grp: null
 expect:
   fallback: agent
-  reason: исход 12
+  reason: исход 14

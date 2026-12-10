@@ -1,4 +1,4 @@
-text: a@example.com әдебтіл шықпай қалды, кім өшірді
+text: a@example.com биология курсы өшіп қалыпты, кім өшірді
 results:
   student-by-contact:
   - id: s1
@@ -24,13 +24,14 @@ results:
     deleted_streams: 0
     del_stream: null
     lost_streams: 1
-    x_stream: SMART ҚАЗАН ӘДЕБИЕТ 11 СЫНЫП 2027
-    x_grp: Динара тобы
-    x_time: '2026-12-08T07:30:00'
+    x_stream: SMART ЖЕЛТОҚСАН БИОЛОГИЯ 11 СЫНЫП 2027
+    x_grp: Айгерім тобы
+    x_time: '2026-12-05T05:15:00'
     x_by_system: true
+    x_reason: BOOKING
     x_by: null
-    x_paid: false
+    x_paid: true
     no_link_groups: 0
     no_link_grp: null
 expect:
-  outcome: 7
+  outcome: 8

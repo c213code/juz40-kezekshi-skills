@@ -23,7 +23,7 @@ results:
     account_studies: false
   - paid_at: '2026-10-27T09:00:00'
     amount: 40000
-    kaspi_order: '368000001'
+    kaspi_order: '367000002'
     account: a@example.com
     own: true
     streams: SMART ҚАРАША БИОЛОГИЯ 11 СЫНЫП 2027

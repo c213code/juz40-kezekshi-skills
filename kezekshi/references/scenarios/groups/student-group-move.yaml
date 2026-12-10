@@ -39,22 +39,29 @@ outcomes:
     answer: "Оқушы төлемнен кейін «{gm.z_stream}» ағымының «Зерттеу» тобына автоматты түрде түсіп қалған. Оны кураторлық топқа ауыстырамыз, кейін аккаунттан шығып, қайта кірсін."
     duty: "автозапись в «Зерттеу» {gm.z_added|almaty} (3-06): цель — группа названного куратора того же курса, иначе первая кураторская строка курса в groups-stream-groups; POST /v1/manager/commerce/enroll/transfer (fromGroupId = «Зерттеу», ADMIN или HEAD_TEACHER), прогресс и кеш переезжают сами; массово — 3-22. added_by пуст и у тестеров, посаженных в «Зерттеу» SQL (groups-zertteu-coverage): проверь, не тестовый ли аккаунт"
     risk: data
-  - when: "first(gm).zertteu > 0"
-    answer: "Оқушыны «{gm.z_stream}» ағымының «Зерттеу» тобына қызметкер қолмен қосқан, бұл зерттеу аккаунты болуы мүмкін. Нақты оқушы болса, қай кураторға ауыстыру керегін жазыңыз."
-    duty: "в «Зерттеу» добавил сотрудник {gm.z_added|almaty}: узнай у него, тестер ли это (3-08); ученика переводи как в исходе 4, тестера не трогай"
+  - when: "first(gm).zertteu > 0 and first(gm).active_groups == 0"
+    answer: "Оқушыны «{gm.z_stream}» ағымының «Зерттеу» тобына қызметкер қолмен қосқан, бұл зерттеу аккаунты болуы мүмкін. Нақты оқушы болса, қай кураторға ауыстыру керегін, ал басқа ағым туралы болса, соны жазыңыз."
+    duty: "в «Зерттеу» добавил сотрудник {gm.z_added|almaty}: узнай у него, тестер ли это (3-08); ученика переводи как в исходе 4, тестера не трогай; если вопрос о другом потоке — разбор по 3-19"
   - when: "first(gm).deleted_streams > 0"
     answer: "Оқушының «{gm.del_stream}» ағымындағы тобы өшірілген, сондықтан курс көрінбей тұр. Оқушыны осы ағымның басқа тобына қосамыз."
     duty: "группа удалена, живой записи в потоке нет (3-19 исход 4): посадка POST /v1/manager/commerce/enroll/transfer с fromGroupId = null в живую группу (groups-stream-groups); если удалили по ошибке и учеников много — восстановить группу (3-19, правка В) и посадить каждого"
     risk: data
-  - when: "first(gm).lost_streams > 0 and first(gm).x_by_system == True"
-    answer: "Оқушы {gm.x_time|almaty}-да «{gm.x_stream}» ағымынан төлемге жасалған өзгеріс (түзету, қайтару не ауыстыру) арқылы шығарылған. Қайта қосу төлем арқылы шешіледі, менеджермен нақтылаңыз."
+  - when: "first(gm).lost_streams > 0 and first(gm).x_reason == 'OPEN_WEEK'"
+    answer: "Оқушы {gm.x_time|almaty}-да «{gm.x_stream}» ағымынан шығарылған: бұл сынақ аптасының ағымы, мерзімі біткенде жүйе оқушыны өзі шығарады. Басқа ағым туралы болса, соны жазыңыз."
+    duty: "OPEN_WEEK: шедулер removeExpiredOpenWeekStudents снял после пробной недели, это не сбой; дальше учиться — покупка через менеджера"
+  - when: "first(gm).lost_streams > 0 and first(gm).x_reason == 'BOOKING'"
+    answer: "Оқушы {gm.x_time|almaty}-да «{gm.x_stream}» ағымынан шығарылған: бұл ағымға тек бронь болған, бронь өтелгенде не мерзімі біткенде жүйе төленбеген ағымның тобынан шығарады. Оқу керек болса, төлемін менеджермен нақтылаңыз."
+    duty: "бронь (BOOKING) погашена или сгорела, денег и другой связки по потоку нет — leaveUnpaidBookedGroups вывел из группы «{gm.x_grp}»; без оплаты не возвращай (payments-student-credits — что с бронью)"
+    risk: money
+  - when: "first(gm).lost_streams > 0 and first(gm).x_reason == 'PAYMENT'"
+    answer: "Оқушы {gm.x_time|almaty}-да «{gm.x_stream}» ағымынан төлемге жасалған өзгеріс (түзету, қайтару, ауыстыру не кредит) арқылы шығарылған. Қайта қосу төлем арқылы шешіледі, менеджермен нақтылаңыз."
     duty: "исключила оплата из «{gm.x_grp}» (excluded_by пуст): автора ищи в payment_histories.author_id/manager_id в ту же секунду (3-01), что с деньгами — payments-stream-money; без оплаты в группу не возвращай; связка оплаты сейчас: {gm.x_paid}"
     risk: money
-  - when: "first(gm).lost_streams > 0 and first(gm).x_paid == True"
+  - when: "first(gm).lost_streams > 0 and first(gm).x_reason == 'STAFF' and first(gm).x_paid == True"
     answer: "Оқушыны {gm.x_time|almaty}-да «{gm.x_stream}» ағымының тобынан қызметкер шығарған, ағымға төлемі бар. Қате болса, жазыңыз, тобына қайтарамыз."
     duty: "исключил {gm.x_by} из «{gm.x_grp}»: спроси, не по делу ли; ошибка — посадка POST /v1/manager/commerce/enroll/transfer с fromGroupId = null в прежнюю группу (3-19 исход 6, ADMIN или HEAD_TEACHER), строка оживёт сама"
     risk: data
-  - when: "first(gm).lost_streams > 0"
+  - when: "first(gm).lost_streams > 0 and first(gm).x_reason == 'STAFF'"
     answer: "Оқушыны {gm.x_time|almaty}-да «{gm.x_stream}» ағымының тобынан қызметкер шығарған, бұл ағымға төлем байланбаған. Қайта қосу үшін төлемін менеджермен нақтылаңыз."
     duty: "исключил {gm.x_by} из «{gm.x_grp}», связки оплаты с потоком нет: без оплаты или выдачи не возвращай; оплата на другом аккаунте — сценарий payment-wrong-account"
     risk: money

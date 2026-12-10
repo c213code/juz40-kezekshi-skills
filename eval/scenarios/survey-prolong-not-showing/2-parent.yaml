@@ -1,4 +1,4 @@
-text: parent_a@example.com ата-анаға опрос шықпай тұр
+text: parent_a@example.com келесі айға қалу/қалмау белгілеу шықпай тұр
 results:
   student-by-contact:
   - id: p1
@@ -12,13 +12,8 @@ results:
     is_soft_registration: false
     parent_id: null
     created_at: '2026-09-01T10:00:00'
-  surveys-visibility-state:
+  surveys-prolong-state:
   - is_parent: true
-    kids: 1
-    nps_running: null
-    nps_end: null
-    nps_answered: null
-    in_nps: false
     pr_windows: 0
     pr_paid: 0
     pr_prev_unpaid: 0
@@ -28,5 +23,4 @@ results:
     pr_left: 0
     pr_left_stream: null
 expect:
-  fallback: agent
-  reason: исход 14
+  outcome: 2

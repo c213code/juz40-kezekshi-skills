@@ -1,4 +1,0 @@
-text: оқушыларға опрос шықпай жатыр
-results: {}
-expect:
-  missing_contact: true
