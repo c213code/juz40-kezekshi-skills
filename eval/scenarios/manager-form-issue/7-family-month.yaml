@@ -1,0 +1,26 @@
+text: a@example.com қазақстан тарихын қоссақ, смарт пен джуниор бірге алынбайды деп
+  шығып тұр
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  payments-family-months:
+  - paid_months: 2
+    fam_month: желтоқсан
+    fam_year: 2026
+    fam_type: SMART
+    fam_stream: ТЕСТ SMART ЖЕЛТОҚСАН
+    mixed_months: 0
+    mix_month: null
+    mix_year: null
+expect:
+  outcome: 7

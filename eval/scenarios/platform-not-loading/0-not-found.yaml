@@ -1,0 +1,5 @@
+text: a@example.com оқушыда платформа ақ экранда тұрып қалады
+results:
+  student-by-contact: []
+expect:
+  outcome: 0

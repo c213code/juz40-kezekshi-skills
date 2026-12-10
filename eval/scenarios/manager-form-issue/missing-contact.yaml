@@ -1,0 +1,4 @@
+text: вз жасайтын жері формада шықпай тұр
+results: {}
+expect:
+  missing_contact: true

@@ -1,0 +1,4 @@
+text: осы үй жұмысының барлық нұсқасында өрнектер дұрыс көрінбей тұр
+results: {}
+expect:
+  missing_contact: true

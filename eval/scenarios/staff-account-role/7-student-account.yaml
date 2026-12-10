@@ -1,0 +1,27 @@
+text: a@example.com осы поштаға админ аккаунт ашып беріңіз, жаңа қолдау менеджері
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  accounts-staff-state:
+  - deleted: false
+    has_password: true
+    created_at: '2026-11-16T10:00:00'
+    roles_kk: оқушы
+    is_admin: false
+    is_student: true
+    is_staff: false
+    is_head_teacher: false
+    subjects: 0
+    curator_groups: 0
+expect:
+  outcome: 7

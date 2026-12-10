@@ -1,0 +1,80 @@
+id: staff-account-role
+title: "Открыть аккаунт сотрудника или сменить роль (админ, куратор)"
+area: accounts
+signs:
+  - "осы поштаға админ аккаунт ашып беріңіз"
+  - "кураторлық аккаунтты админ аккаунтқа ауыстырып беріңіз"
+  - "сыртқы сату менеджерін куратор деп ауыстыру керек"
+  - "қайтадан куратор аккаунтқа ауыстырып беріңіз"
+  - "қызметкердің поштасы қолданушыларда шықпай тұр"
+  - "завучта каталог бос, пәндер шықпайды"
+  - "открыть аккаунт сотрудника или сменить роль"
+inputs:
+  email: {from: text, kind: email, required: false}
+steps:
+  - query: student-by-contact
+    as: acc
+    params: {contact: input.email}
+  - query: accounts-staff-state
+    as: st
+    params: {user_id: acc.id}
+outcomes:
+  - when: "rows(acc) == 0"
+    answer: "Бұл пошта бойынша аккаунт жоқ. Оны админ «Қолданушылар» → «Қолданушы қосу» арқылы бос нөмірмен ашады, ал админ рөлі тізімде жоқ, оны адам тіркелуді аяқтаған соң береміз."
+    duty: "аккаунта нет: создаёт POST /v1/users (форма «Қолданушы қосу», ADMIN или HEAD_TEACHER) — почта, свободный казахстанский номер (accounts-phone-holders), роль; пароль не передаётся, приходят SMS и письмо со ссылкой регистрации. ADMIN нет ни в форме, ни в PUT /v1/users/<id>/roles: после регистрации — SQL array_append(roles, 'ADMIN') вручную. Пароли из заявки в чат не повторять (4-09)"
+    risk: data
+  - when: "rows(acc) > 1"
+    answer: "Бұл поштаға бірнеше аккаунт сәйкес келеді. Қызметкер кіретін нақты поштаны жіберіңіз."
+    duty: "по почте несколько аккаунтов (логины, различающиеся регистром): роль не трогать, пока не ясно, какой"
+  - when: "first(st).deleted == True and first(st).is_staff == True"
+    answer: "Бұл қызметкер аккаунты өшірілген болған, сондықтан кіре алмай, «Қолданушылар» тізімінде көрінбей тұрған. Аккаунтты қалпына келтірдік, бұрынғы құпия сөзбен кіре береді."
+    duty: "аккаунт сотрудника удалён (4-11): сначала убедись, что по ошибке (не уволен; основной куратор живых групп: {st.curator_groups}). «Правка» снимает deleted, пароль сохранится; затем один сброс userProfileCache::{acc.id}; кто удалил — action_logs по id. Ответ после правки"
+    risk: data
+    fix:
+      sql: |
+        BEGIN;
+        UPDATE users SET deleted = false, updated_at = now() at time zone 'utc', version = version + 1
+         WHERE id = :user_id AND deleted
+           AND ('MANAGER' = ANY(roles) OR 'INTERNAL_MANAGER' = ANY(roles) OR 'HEAD_TEACHER' = ANY(roles)
+                OR 'METHODIST' = ANY(roles) OR 'CURATOR' = ANY(roles) OR 'CAREER_ADVISOR' = ANY(roles)
+                OR 'ADMIN' = ANY(roles))
+           AND NOT EXISTS (SELECT 1 FROM users x
+                            WHERE lower(x.username) = lower(users.username) AND x.id <> users.id AND NOT x.deleted);
+        COMMIT;
+      params: {user_id: acc.id}
+      tables: [users]
+      precheck: accounts-staff-restore-precheck
+      expected_rows: "1"
+      verify: accounts-staff-state
+  - when: "first(st).deleted == True"
+    fallback: agent
+    duty: "удалён аккаунт без роли сотрудника (ученик или родитель): это не открытие сотрудника — сценарий login-failed, восстановление только по решению менеджера"
+  - when: "first(st).has_password == False"
+    answer: "Аккаунт {st.created_at|date}-да ашылған, бірақ тіркелу әлі аяқталмаған: SMS не поштаға келген сілтеме арқылы құпия сөз қою керек. Сілтеме келмесе, жазыңыз, қайта жібереміз, рөлді тіркелу аяқталған соң ауыстырамыз."
+    duty: "регистрация не завершена, роли сейчас: {st.roles_kk}. Повторная ссылка — POST /v1/users/{acc.id}/sendregistrationlink (SMS и письмо). ADMIN — только SQL после регистрации (форма и PUT /roles ADMIN не дают)"
+    risk: data
+  - when: "first(st).is_head_teacher == True and first(st).subjects == 0"
+    answer: "Завуч профилінде бірде-бір пән жоқ, сондықтан каталог бос көрінеді. Қай пәндер керегін жазыңыз, профильге қосамыз."
+    duty: "headteachers_subjects пуст (4-12): каталог /v2/headteacher/streams строится только по предметам завуча; формы правки нет (задаются при регистрации). Набор согласовать с менеджером, вставка SQL по 4-12 (копия с такого же завуча), затем сброс userProfileCache::{acc.id}"
+    risk: data
+  - when: "first(st).is_admin == True"
+    answer: "Бұл аккаунтта қазір «{st.roles_kk}» рөлі бар, ал админ аккаунтының рөлін платформада өзгерту мүмкін емес. Басқа рөлге ауыстыру керек болса, қай рөл екенін жазыңыз, өзіміз ауыстырамыз."
+    duty: "PUT /v1/users/<id>/roles отказывает для админа (cannot_change_admin_roles): смена только SQL (roles — varchar[]) с откатом. Основной куратор живых групп: {st.curator_groups} — при возврате в куратора группы и ученики на месте (groups.curator_id не менялся). Затем сброс userProfileCache::{acc.id} и перезаход"
+    risk: data
+  - when: "first(st).is_staff == False and first(st).is_student == True"
+    answer: "Бұл пошта оқушы аккаунтына тіркелген. Қызметкерге бөлек пошта мен нөмірмен жаңа аккаунт ашқан дұрыс, әлде осы аккаунттың рөлін ауыстыру керек пе, жазыңыз."
+    duty: "аккаунт ученика ({st.roles_kk}): роль не менять, пока не ясно, что ученик здесь не учится (группы и оплаты — groups-student-memberships); сотруднику лучше отдельный аккаунт"
+    risk: data
+  - when: "first(st).is_staff == True"
+    answer: "Аккаунтта қазір «{st.roles_kk}» рөлі бар, рөлді платформада тек әзірлеуші ауыстырады, сұраған рөлге өзіміз ауыстырамыз. Басқа мәселе болса (мысалы, курс қосу), соны жазыңыз."
+    duty: "роль меняет PUT /v1/users/{acc.id}/roles (только ADMIN, назначить ADMIN нельзя, фронта нет) или SQL; ADMIN — только SQL array_append, роли не заменять. Основной куратор живых групп: {st.curator_groups} — снятие CURATOR закроет их куратору, сначала передать группы. Затем сброс userProfileCache::{acc.id} и перезаход. Добавить курс куратору — не роль, разбор вручную"
+    risk: data
+  - when: otherwise
+    fallback: agent
+    duty: "не по сценарию (родитель, учитель без ролей сотрудника): разбор по 4-09, 4-10, 4-11, 4-12; организатор Google Meet — 4-10"
+examples:
+  - "a@example.com +77000000001 осы ақпарат бойынша админ аккаунт ашу керек"
+  - "b@example.com кураторлық аккаунттан админ аккаунтқа ауыстырып бере аласыздар ма"
+  - "c@example.com қазір сыртқы сату менеджері, соны куратор деп ауыстырып беріңіз"
+  - "d@example.com почтасы қолданушыларда шықпай тұр, куратор аккаунтына кіре алмай жатыр"
+verified: {date: "2026-12-10", juz40: "d1586c935c", juz40-front: "f4de6eca77"}

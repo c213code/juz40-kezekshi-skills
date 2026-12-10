@@ -1,0 +1,36 @@
+text: +77000000001 тапсырмадағы сурет толық көрінбейді
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  - id: s2
+    username: b@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  content-display-state:
+  - lessons_14d: 12
+    mc_questions: 0
+    mc_lesson: null
+    mc_lesson_id: null
+    app_version: 100.1.19
+    app_latest: 100.1.19
+    app_old: false
+    app_recent: true
+expect:
+  outcome: 1

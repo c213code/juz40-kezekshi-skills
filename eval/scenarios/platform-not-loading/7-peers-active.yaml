@@ -1,0 +1,32 @@
+text: a@example.com планшеттен сайт та, қосымша да ашылмайды
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  platform-access-state:
+  - active_groups: 2
+    seen_last: '2026-11-20T10:00:00'
+    seen_type: Chrome
+    seen_24h: false
+    peers: 40
+    peers_active_2h: 6
+    peers_active_day_ago: 9
+    peers_active_24h: 25
+    app_version: null
+    app_latest: 100.1.19
+    app_old: false
+    app_last_use: null
+    app_recent: false
+    web_browser: Chrome
+    web_last_use: '2026-12-01T10:00:00'
+expect:
+  outcome: 7

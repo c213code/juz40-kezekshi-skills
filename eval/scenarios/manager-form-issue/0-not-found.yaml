@@ -1,0 +1,5 @@
+text: a@example.com оқушыға төлем сілтемесін жасай алмай тұрмыз
+results:
+  student-by-contact: []
+expect:
+  outcome: 0
