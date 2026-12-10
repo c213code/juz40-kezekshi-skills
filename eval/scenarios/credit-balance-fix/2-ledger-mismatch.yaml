@@ -29,9 +29,10 @@ results:
     expires_almaty: null
     consumed_almaty: null
     status: LIVE
+    origin: RENEWAL_EXCESS
     consumed_by_payment_id: null
     source_payment_id: p1
     source_request_id: null
-    has_manager: true
+    has_manager: false
 expect:
   outcome: 2

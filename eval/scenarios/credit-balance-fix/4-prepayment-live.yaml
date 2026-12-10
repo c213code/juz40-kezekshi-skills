@@ -29,6 +29,7 @@ results:
     expires_almaty: '2026-12-15T23:59:59'
     consumed_almaty: null
     status: LIVE
+    origin: RENEWAL_PREPAYMENT
     consumed_by_payment_id: null
     source_payment_id: p1
     source_request_id: null

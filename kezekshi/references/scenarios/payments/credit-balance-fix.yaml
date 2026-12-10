@@ -39,17 +39,21 @@ outcomes:
     answer: "Оқушыда төленбеген ашық сілтеме немесе өтініш тұр, кредитті соны жапқаннан кейін ғана өзгертуге болады. Оны жою керек пе?"
     duty: "открытых ссылок {state.open_links}, заявок {state.open_requests}: пусть менеджер отменит (в Kaspi ссылка может жить), потом сценарий заново"
     risk: money
-  - when: "rows(credits) > 0 and first(credits).status == 'LIVE' and first(credits).type in ('BOOKING', 'RENEWAL_PREPAYMENT')"
+  - when: "rows(credits) > 0 and first(credits).status == 'LIVE' and (first(credits).type in ('BOOKING', 'RENEWAL_PREPAYMENT') or first(credits).origin == 'REVIVED_PREPAYMENT')"
     answer: "Оқушының балансында {credits.remaining} ₸ алдын ала төлем бар, ол {credits.expires_almaty|date} дейін жарамды, содан кейін өзі күйеді."
-    duty: "это бронь или предоплата со сроком ({credits.type}): не удалять, сгорит сама; начислять сверху только с новой причиной (1-01)"
+    duty: "это бронь, предоплата или применённая «Қолдану» сгоревшая предоплата (REFUND_CREDIT со сроком) — {credits.origin}: не удалять, сгорит сама; начислять сверху только с новой причиной (1-01)"
     risk: money
   - when: "first(state).live_credit > 0"
     answer: "Оқушының балансында {state.live_credit} ₸ кредит бар, ол келесі төлемде өзі шегеріледі. Тағы қосу керек болса, себебін жазыңыз."
-    duty: "начислить второй — только с причиной, SQL 1-01 «Правка»; убрать REFUND_CREDIT — письменное решение менеджера, SQL 1-02 «Правка»; объяснить — источник в payments-student-credits"
+    duty: "последний кредит — {credits.type}, источник {credits.origin} (MANAGER_REFUND — возврат менеджера кредитом, CREDIT_SHARE_REFUND — возврат доли, оплаченной кредитом, RENEWAL_EXCESS — излишек предоплаты продления, MANUAL_GRANT — SQL 1-01, DIRECT_SQL — вставлен в БД, 1-04). Начислить второй — только с причиной, SQL 1-01 «Правка»; убрать REFUND_CREDIT — письменное решение менеджера, SQL 1-02 «Правка»"
     risk: money
   - when: "first(state).forgiven_net > 0"
     answer: "Оқушының {state.forgiven_net} ₸ есептен шығарылған ақшасы бар, оны әкімші балансқа кредит етіп қайтара алады."
     duty: "ADMIN: GET /v1/manager/commerce-requests/desk/forgiven (точная сумма), затем POST desk/forgiven/restore с ключами позиций и причиной; ответ после"
+    risk: money
+  - when: "rows(credits) > 0 and first(credits).status == 'BURNED' and first(credits).expires_almaty == None"
+    fallback: agent
+    duty: "кредит {credits.type} ({credits.origin}) погашен операцией сгорания, но срока у него нет: код сжигает только кредиты со сроком, похоже на ручную правку. «Қолдану» не обещать, разбор с разработчиком (1-04)"
     risk: money
   - when: "rows(credits) > 0 and first(credits).status == 'BURNED'"
     answer: "Оқушының {credits.amount} ₸ алдын ала төлемі {credits.expires_almaty|date} күні күйіп кеткен. Менеджер корзинада «Қолдану» басса, ол келесі төлемге қайта есептеледі."
@@ -67,4 +71,4 @@ examples:
   - "+77000000001 алдыңғы айда артық төлеп қойды, 10к кредит қылып беру керек"
   - "b@example.com 25к баланстан алып тастай аласыз ба?"
   - "c@example.com оқушыда 16 000 кредит бар екен, қайдан қайтарылғанын анықтап бересіздер ме"
-verified: {date: "2026-12-10", juz40: "e126883778", juz40-front: "9b1c09478c"}
+verified: {date: "2026-12-11", juz40: "4c0fc6803a", juz40-front: "9b1c09478c"}

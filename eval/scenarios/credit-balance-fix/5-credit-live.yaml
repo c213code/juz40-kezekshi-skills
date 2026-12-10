@@ -29,9 +29,10 @@ results:
     expires_almaty: null
     consumed_almaty: null
     status: LIVE
+    origin: MANAGER_REFUND
     consumed_by_payment_id: null
-    source_payment_id: p1
-    source_request_id: null
+    source_payment_id: null
+    source_request_id: r1
     has_manager: true
 expect:
   outcome: 5
