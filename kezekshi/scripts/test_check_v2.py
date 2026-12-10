@@ -135,6 +135,16 @@ class QueryTest(unittest.TestCase):
     def test_valid_query_passes(self):
         self.assertEqual(check_query("student-by-contact.sql", self.GOOD), [])
 
+    def test_query_progresses_deleted_must_match_partial_index(self):
+        bad = "-- id: x\n-- params: :s\nselect count(*) from progresses p where p.student_id = :s and not p.deleted;\n"
+        self.assertTrue(any("p.deleted is false" in v for v in check_query("x.sql", bad)))
+        eq = bad.replace("not p.deleted", "p.deleted = false")
+        self.assertTrue(check_query("x.sql", eq))
+        good = bad.replace("not p.deleted", "p.deleted is false")
+        self.assertEqual(check_query("x.sql", good), [])
+        other = "-- id: x\n-- params: :s\nselect count(*) from groups g where not g.deleted;\n"
+        self.assertEqual(check_query("x.sql", other), [])
+
     def test_write_flagged(self):
         self.assertTrue(check_query("x.sql", "-- id: x\n-- params:\nupdate users set deleted = true where id = 1;\n"))
 

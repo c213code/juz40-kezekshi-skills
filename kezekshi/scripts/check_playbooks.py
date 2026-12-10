@@ -276,7 +276,24 @@ def check_query(name: str, text: str) -> list:
         violations.append(f"queries/{name}:1: запрос должен начинаться с SELECT или WITH")
     if _WRITE_SQL.search(code):
         violations.append(f"queries/{name}:1: запрос пишет в базу, а должен только читать")
+    violations.extend(f"queries/{name}:1: {problem}" for problem in _progresses_deleted_problems(code))
     return violations
+
+
+_RESERVED_AFTER_TABLE = {"where", "join", "left", "right", "inner", "on", "group", "order", "limit", "union", "using"}
+
+
+def _progresses_deleted_problems(code: str) -> list:
+    """Индекс progresses по student_id частичный: WHERE deleted IS FALSE. `not p.deleted` и `p.deleted = false`
+    под этот предикат не подходят (PostgreSQL 14), и запрос идёт по всей таблице; писать `p.deleted is false`."""
+    problems = []
+    aliases = {m.group(1).lower() for m in re.finditer(r"\bprogresses\s+(?:as\s+)?(\w+)", code, re.IGNORECASE)}
+    for alias in sorted(aliases - _RESERVED_AFTER_TABLE):
+        bad = re.compile(rf"\bnot\s+{alias}\.deleted\b|\b{alias}\.deleted\s*=\s*false\b", re.IGNORECASE)
+        if bad.search(code):
+            problems.append(f"progresses {alias}: писать «{alias}.deleted is false» — под него частичный индекс "
+                            "idx_progresses_student_course (WHERE deleted IS FALSE)")
+    return problems
 
 
 def stale(root: Path, repos: Path) -> list:

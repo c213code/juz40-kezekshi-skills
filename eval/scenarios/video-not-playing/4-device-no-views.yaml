@@ -19,6 +19,7 @@ results:
     active_groups: 2
     own_video_7d: 0
     peers: 40
+    peers_checked: 40
     peers_watching_24h: 25
 expect:
   outcome: 4

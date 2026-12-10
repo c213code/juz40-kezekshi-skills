@@ -18,6 +18,7 @@ results:
     active_groups: 0
     own_video_7d: 0
     peers: 0
+    peers_checked: 0
     peers_watching_24h: 0
 expect:
   outcome: 2

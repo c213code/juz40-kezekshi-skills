@@ -7,11 +7,13 @@
 --             при открытии (GET /v1/users/profile → UserAppService.trackBrowser, с 19.05.2026), поэтому это
 --             «платформа у ученика открылась»; прогресс для этого не годится — его меняет и куратор, и пересчёт;
 --             seen_24h — это было за последние сутки;
---           peers — других учеников в живых группах ученика;
---           peers_active_2h — сколько из них меняли прогресс урока за последние 2 часа,
---           peers_active_day_ago — сколько меняли прогресс в то же время сутки назад (окно 26–22 ч назад;
---             строка прогресса перезаписывается, поэтому это нижняя оценка вчерашней активности),
---           peers_active_24h — сколько меняли прогресс за сутки;
+--           peers — других учеников в живых группах ученика (всего);
+--           peers_checked — сколько из них проверено: не больше 60, первые по id (в SMART-потоках соседей
+--             десятки тысяч, проверка всех не укладывается в statement_timeout 30 с);
+--           peers_active_2h — сколько из проверенных меняли прогресс урока за последние 2 часа,
+--           peers_active_day_ago — сколько из проверенных меняли прогресс в то же время сутки назад (окно 26–22 ч
+--             назад; строка прогресса перезаписывается, поэтому это нижняя оценка вчерашней активности),
+--           peers_active_24h — сколько из проверенных меняли прогресс за сутки;
 --           app_version — версия мобильного приложения, с которой ученик последний раз открывал приложение
 --             (мобилка шлёт PATCH /v1/users/app-version при каждом старте сессии, SessionRepository.getSession);
 --           app_latest — самая частая версия у тех, кто открывал приложение за 7 дней;
@@ -20,7 +22,10 @@
 --             (GET /v1/users/profile → UserAppService.trackBrowser, BrowserDetectorService: UA мобилки «Dart/…»),
 --             app_recent — это было за 30 дней;
 --           web_browser, web_last_use — последний браузер сайта по той же записи browsers (один элемент массива).
--- логика: прогресс ищется по student_id (индекс idx_progresses_student_course), без прохода по всей progresses;
+-- логика: прогресс ищется по student_id через частичный индекс idx_progresses_student_course
+--         (WHERE deleted IS FALSE), поэтому условие пишется ровно `p.deleted is false`: `not p.deleted`
+--         под предикат индекса не подходит, и планировщик идёт по всей unique_progress_total_result_constraint;
+--         прогресс проверенных одногруппников читается один раз (CTE pa) для всех трёх окон;
 --         app_latest считается по users целиком (проход по таблице с разбором jsonb browsers). juz40, origin/master.
 -- время: seen_last, app_last_use, web_last_use в UTC, Алматы +5; окна считаются от now() в UTC
 with grp as (
@@ -35,10 +40,14 @@ peers as (
       join grp on grp.group_id = gs.group_id
      where gs.excluded_from_group_time is null and gs.user_id <> :student_id
 ),
+checked as (
+    select pe.user_id from peers pe order by pe.user_id limit 60
+),
 pa as (
-    select pe.user_id, max(p.updated_at) as last_at
-      from peers pe
-      join progresses p on p.student_id = pe.user_id and not p.deleted
+    select pe.user_id, max(p.updated_at) as last_at,
+           bool_or(p.updated_at < (now() at time zone 'utc') - interval '22 hours') as day_ago
+      from checked pe
+      join progresses p on p.student_id = pe.user_id and p.deleted is false
      where p.updated_at >= (now() at time zone 'utc') - interval '26 hours'
      group by pe.user_id
 ),
@@ -68,12 +77,9 @@ select (select count(*) from grp) as active_groups,
        seen.type as seen_type,
        coalesce(seen.last_use >= (now() at time zone 'utc') - interval '24 hours', false) as seen_24h,
        (select count(*) from peers) as peers,
+       (select count(*) from checked) as peers_checked,
        (select count(*) from pa where pa.last_at >= (now() at time zone 'utc') - interval '2 hours') as peers_active_2h,
-       (select count(*) from peers pe
-         where exists (select 1 from progresses p
-                        where p.student_id = pe.user_id and not p.deleted
-                          and p.updated_at >= (now() at time zone 'utc') - interval '26 hours'
-                          and p.updated_at < (now() at time zone 'utc') - interval '22 hours')) as peers_active_day_ago,
+       (select count(*) from pa where pa.day_ago) as peers_active_day_ago,
        (select count(*) from pa where pa.last_at >= (now() at time zone 'utc') - interval '24 hours') as peers_active_24h,
        u.app_version,
        latest.v as app_latest,

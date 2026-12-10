@@ -16,6 +16,7 @@ results:
   platform-access-state:
   - active_groups: 0
     peers: 0
+    peers_checked: 0
     peers_active_2h: 0
     peers_active_day_ago: 0
     peers_active_24h: 0

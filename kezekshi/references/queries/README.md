@@ -21,6 +21,9 @@ select …;                ровно один запрос, только SELECT
 - `progresses` (~106 млн строк) по `student_id` ищется только через частичный индекс
   `idx_progresses_student_course (student_id, course_id) WHERE deleted IS FALSE`. Условие пишется ровно
   `p.deleted is false`: `not p.deleted` и `p.deleted = false` под этот предикат не подходят (PostgreSQL 14),
-  планировщик идёт по `unique_progress_total_result_constraint` целиком — ~10 с или таймаут. Столбец `deleted` NOT NULL, смысл не меняется.
+  планировщик идёт по `unique_progress_total_result_constraint` целиком — ~10 с или таймаут.
+  Столбец `deleted` NOT NULL, смысл не меняется; `check_playbooks.py` ловит `not p.deleted` у `progresses`.
 - У остальных таблиц частичные индексы с `WHERE deleted = false` или `WHERE NOT deleted`: обычное `not x.deleted`
   под них подходит (PostgreSQL приводит `deleted = false` к `NOT deleted`).
+- Соседей по группам всех не перебирать: в SMART-потоках их десятки тысяч. Брать выборку (`order by user_id limit N`)
+  и отдавать её размер (`peers_checked`), чтобы сценарий сравнивал с ней, а не с общим числом.

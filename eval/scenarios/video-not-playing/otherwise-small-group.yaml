@@ -18,6 +18,7 @@ results:
     active_groups: 2
     own_video_7d: 0
     peers: 2
+    peers_checked: 2
     peers_watching_24h: 0
 expect:
   fallback: agent
