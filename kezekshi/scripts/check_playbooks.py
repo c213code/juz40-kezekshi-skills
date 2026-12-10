@@ -280,19 +280,57 @@ def check_query(name: str, text: str) -> list:
     return violations
 
 
-_RESERVED_AFTER_TABLE = {"where", "join", "left", "right", "inner", "on", "group", "order", "limit", "union", "using"}
+_RESERVED_AFTER_TABLE = {"where", "join", "left", "right", "inner", "full", "cross", "on", "group", "order", "limit",
+                         "union", "using", "lateral", "natural", "having", "window", "offset", "fetch", "for",
+                         "except", "intersect", "set"}
+_PROGRESSES_REF = re.compile(r"\bprogresses\b(?:\s+(?:as\s+)?(\w+))?", re.IGNORECASE)
+
+
+def _paren_spans(code: str) -> list:
+    """Пары (начало, конец) всех скобок: блок подзапроса, CTE или выражения."""
+    spans, stack = [], []
+    for i, ch in enumerate(code):
+        if ch == "(":
+            stack.append(i)
+        elif ch == ")" and stack:
+            spans.append((stack.pop(), i + 1))
+    return spans
+
+
+def _progresses_scope(code: str, pos: int, alias: str, spans: list) -> str:
+    """Текст, где действует алиас progresses: самый внутренний блок со ссылкой на таблицу, без вложенных блоков,
+    которые тем же алиасом называют другую таблицу (`from payment_histories p` в подзапросе)."""
+    inner = [sp for sp in spans if sp[0] < pos < sp[1]]
+    lo, hi = max(inner, key=lambda sp: sp[0]) if inner else (0, len(code))
+    other = re.compile(rf"\b(?:from|join)\s+(?!progresses\b)\w+\s+(?:as\s+)?{alias}\b", re.IGNORECASE)
+    hidden = [sp for sp in spans if lo < sp[0] and sp[1] <= hi and not sp[0] < pos < sp[1]
+              and other.search(code, sp[0], sp[1])]
+    chars = list(code[lo:hi])
+    for a, b in hidden:
+        chars[a - lo:b - lo] = " " * (b - a)
+    return "".join(chars)
 
 
 def _progresses_deleted_problems(code: str) -> list:
-    """Индекс progresses по student_id частичный: WHERE deleted IS FALSE. `not p.deleted` и `p.deleted = false`
-    под этот предикат не подходят (PostgreSQL 14), и запрос идёт по всей таблице; писать `p.deleted is false`."""
-    problems = []
-    aliases = {m.group(1).lower() for m in re.finditer(r"\bprogresses\s+(?:as\s+)?(\w+)", code, re.IGNORECASE)}
-    for alias in sorted(aliases - _RESERVED_AFTER_TABLE):
-        bad = re.compile(rf"\bnot\s+{alias}\.deleted\b|\b{alias}\.deleted\s*=\s*false\b", re.IGNORECASE)
-        if bad.search(code):
-            problems.append(f"progresses {alias}: писать «{alias}.deleted is false» — под него частичный индекс "
-                            "idx_progresses_student_course (WHERE deleted IS FALSE)")
+    """Только для таблицы progresses: её индекс по student_id частичный, WHERE deleted IS FALSE. `not p.deleted`,
+    `not (p.deleted)`, `p.deleted = false`, `p.deleted is not true` под этот предикат не подходят (PostgreSQL 14),
+    и запрос идёт по всей таблице; писать `p.deleted is false`. Проверяется только блок, где алиас означает progresses."""
+    problems, spans = [], _paren_spans(code)
+    for m in _PROGRESSES_REF.finditer(code):
+        alias = (m.group(1) or "").lower()
+        if not alias or alias in _RESERVED_AFTER_TABLE:
+            alias, column = "progresses", r"(?:\bprogresses\.)?deleted"
+        else:
+            column = rf"\b{alias}\.deleted"
+        scope = _progresses_scope(code, m.start(), alias, spans)
+        bad = re.compile(rf"\bnot\s*\(?\s*{column}\b|{column}\s*(?:=\s*false|<>\s*true|!=\s*true"
+                         rf"|is\s+not\s+true)\b", re.IGNORECASE)
+        if bad.search(scope):
+            name = "deleted" if alias == "progresses" else f"{alias}.deleted"
+            problem = (f"только для progresses ({alias}): писать «{name} is false» — под него частичный индекс "
+                       "idx_progresses_student_course (WHERE deleted IS FALSE)")
+            if problem not in problems:
+                problems.append(problem)
     return problems
 
 
@@ -345,6 +383,10 @@ def check_text(name: str, text: str, queries=None, masked_ok: bool = False) -> l
                     violations.append(f"{name}:{start + 1 + offset}: сброс кеша с пустым, недописанным или слишком широким ключом")
         if tag not in PROSE_FENCES:
             for problem in _write_sql_problems("\n".join(block), tag in ("sql", "postgresql", "pgsql", "psql", "")):
+                violations.append(f"{name}:{start}: {problem}")
+        if tag in ("sql", "postgresql", "pgsql", "psql"):
+            code = _SQL_LITERAL.sub("''", _SQL_COMMENT.sub("", "\n".join(block)))
+            for problem in _progresses_deleted_problems(code):
                 violations.append(f"{name}:{start}: {problem}")
 
     fence, start, block, tag = None, 0, [], ""
