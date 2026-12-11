@@ -138,6 +138,18 @@ class ExtractTest(unittest.TestCase):
                            ("+998901234567 10 000", "+998901234567"), ("8 701 123 45 67, 5000", "+77011234567")):
             self.assertEqual(extract(text, CONTACT), {"contact": [want]}, text)
 
+    def test_spaced_number_then_spaced_amount_kept(self):
+        # номер с пробелами и сумма из 3+ цифр через тот же пробел — сумма, а не лишняя группа номера
+        for text, want in (("+7 701 123 45 67 5000 кредит", "+77011234567"), ("8 701 123 45 67 5000 теңге", "+77011234567"),
+                           ("8-701-123-45-67-12000", "+77011234567"), ("+998 90 123 45 67 5000", "+998901234567")):
+            self.assertEqual(extract(text, CONTACT), {"contact": [want]}, text)
+
+    def test_foreign_operator_code_starts_nonzero(self):
+        # код оператора не начинается с 0: «+998 (01) …», «+996 055 …» — не номер
+        for text in ("+998 (01) 123 45 67", "+998 012 34 56 78", "+996 055 12 34 56"):
+            self.assertEqual(extract(text, CONTACT), {"contact": []}, text)
+        self.assertEqual(extract("+998 (90) 123 45 67", CONTACT), {"contact": ["+998901234567"]})
+
     def test_money_still_not_phone(self):
         for text in ("5000 теңге кредит", "45 000 ₸ қайтару", "сумма 140000000000.5", "998 500 ₸"):
             self.assertEqual(extract(text, CONTACT), {"contact": []}, text)
