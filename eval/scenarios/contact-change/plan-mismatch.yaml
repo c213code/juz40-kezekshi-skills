@@ -33,6 +33,7 @@ results:
     total: 3
   accounts-phone-kind:
   - admin_ok: true
+    foreign: false
 expect:
   fallback: agent
-  reason: исход 10
+  reason: исход 12

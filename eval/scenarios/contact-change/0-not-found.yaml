@@ -4,5 +4,6 @@ results:
   accounts-phone-holders: []
   accounts-phone-kind:
   - admin_ok: true
+    foreign: false
 expect:
   outcome: 0

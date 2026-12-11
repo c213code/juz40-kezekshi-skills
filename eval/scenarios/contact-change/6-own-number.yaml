@@ -33,5 +33,6 @@ results:
     total: 3
   accounts-phone-kind:
   - admin_ok: true
+    foreign: false
 expect:
-  outcome: 5
+  outcome: 6

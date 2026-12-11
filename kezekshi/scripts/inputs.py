@@ -30,9 +30,20 @@ _PHONE = re.compile(
 # Без «+» 12 цифр могут быть суммой или кодом, поэтому не номер. Хранится как +<цифры> (PhoneUtil
 # .formatKzPhoneOrKeep оставляет не-казахстанский номер как есть).
 _FOREIGN_CODES = ("998", "996")
+# код оператора 2–3 цифры (можно в скобках), затем 6–7 цифр с разделителями в любой раскладке
+# (3-2-2, 3-3, 2-2-2); ровно 12 цифр проверяет normalize_phone.
 _FOREIGN_PHONE = re.compile(
-    r"(?<![\d+])\+[ ]?(?:" + "|".join(_FOREIGN_CODES) + r")[ \-]?\(?\d{2,3}\)?[ \-]?\d{3}[ \-]?\d{2,3}"
-    r"(?:[ \-]?\d{2})?(?!\d)")
+    r"(?<![\d+])\+[ ]?(?:" + "|".join(_FOREIGN_CODES) + r")[ \-]?\(?\d{2,3}\)?(?:[ \-]?\d){6,7}(?!\d)")
+# Последний разделитель внутри номера; если сразу за номером тот же разделитель и цифра
+# («+7 701 123 45 67 89») — это одна лишняя группа, номер длиннее нужного: не обрезать, а не брать.
+# Слитный номер и число через пробел («87011234567 5000») — разные числа, номер берём.
+_LAST_SEP = re.compile(r"([ \-])\d+$")
+
+
+def _overlong(text: str, m: re.Match) -> bool:
+    sep = _LAST_SEP.search(m.group(0))
+    after = text[m.end():m.end() + 2]
+    return bool(sep) and len(after) == 2 and after[0] == sep.group(1) and after[1].isdigit()
 
 _KINDS = {
     "email": ("email",),
@@ -77,12 +88,12 @@ def _scan(text: str) -> list[tuple[int, str, str]]:
                 found.append((m.start(), "lesson", value))
             text = text[:m.start()] + " " * len(m.group(0)) + text[m.end():]
     for m in _FOREIGN_PHONE.finditer(text):
-        phone = normalize_phone(m.group(0))
+        phone = None if _overlong(text, m) else normalize_phone(m.group(0))
         if phone:
             found.append((m.start(), "phone", phone))
             text = text[:m.start()] + " " * len(m.group(0)) + text[m.end():]
     for m in _PHONE.finditer(text):
-        phone = normalize_phone(m.group(0))
+        phone = None if _overlong(text, m) else normalize_phone(m.group(0))
         if phone:
             found.append((m.start(), "phone", phone))
     return sorted(found)

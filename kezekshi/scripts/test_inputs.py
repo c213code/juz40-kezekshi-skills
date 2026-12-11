@@ -121,6 +121,23 @@ class ExtractTest(unittest.TestCase):
                      "+9989012345678", "+99890123456", "+1 202 555 0100", "+976 8812 3456"):
             self.assertEqual(extract(text, CONTACT), {"contact": []}, text)
 
+    def test_kyrgyz_layouts(self):
+        # бишкекская раскладка 3-2-2-2 и код оператора в скобках
+        for text in ("+996 555 12 34 56", "+996 (555) 12-34-56", "+996-555-12-34-56", "+996 555 123 456"):
+            self.assertEqual(extract(text, CONTACT), {"contact": ["+996555123456"]}, text)
+
+    def test_overlong_number_not_truncated(self):
+        # лишняя группа цифр в той же раскладке — номер не тот, обрезать до правильной длины нельзя
+        for text in ("+998 90 123 45 67 89", "+7 701 123 45 67 89", "8 701 123 45 67 89",
+                     "8-701-123-45-67-89", "+996 555 12 34 56 78", "номер +7 (701) 123-45-67-8"):
+            self.assertEqual(extract(text, CONTACT), {"contact": []}, text)
+
+    def test_number_then_amount_kept(self):
+        # слитный номер и сумма через пробел — разные числа, номер остаётся
+        for text, want in (("87011234567 5000 теңге", "+77011234567"), ("+77011234567 10 000 кредит", "+77011234567"),
+                           ("+998901234567 10 000", "+998901234567"), ("8 701 123 45 67, 5000", "+77011234567")):
+            self.assertEqual(extract(text, CONTACT), {"contact": [want]}, text)
+
     def test_money_still_not_phone(self):
         for text in ("5000 теңге кредит", "45 000 ₸ қайтару", "сумма 140000000000.5", "998 500 ₸"):
             self.assertEqual(extract(text, CONTACT), {"contact": []}, text)
