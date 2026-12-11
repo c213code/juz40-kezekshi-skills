@@ -1,0 +1,17 @@
+text: a@example.com 10% жеңілдікті алып тастай аласыздар ма, бізден алынбайды
+results:
+  student-by-contact: []
+  discounts-student-state:
+  - own_count: 0
+    own_percent: null
+    own_subject: null
+    hang_count: 0
+    hang_id: null
+    hang_username: null
+    hang_percent: null
+    hang_subject: null
+    hang_created_almaty: null
+    foreign_count: 0
+    all_percents: 10, 15, 20, 30, 40, 50
+expect:
+  outcome: 0

@@ -1,0 +1,5 @@
+text: 'Өтініш: Сұрақ немесе жауапты өзгерту, үй жұмысы, сілтеме, 39-сұрақ'
+results: {}
+expect:
+  fallback: agent
+  reason: input.lesson

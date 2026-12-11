@@ -1,0 +1,38 @@
+text: a@example.com 5000 кредитті баланстан алып тастау керек
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  payments-credit-state:
+  - live_credit: 5000
+    ledger_credit: 5000
+    open_links: 0
+    open_links_with_credit: 0
+    open_requests: 0
+    forgiven_net: 0
+    burned_credits: 0
+  payments-student-credits:
+  - credit_id: c1
+    type: RENEWAL_PREPAYMENT
+    amount: 5000
+    remaining: 5000
+    created_almaty: '2026-12-08T12:00:00'
+    expires_almaty: '2026-12-15T23:59:59'
+    consumed_almaty: null
+    status: LIVE
+    origin: RENEWAL_PREPAYMENT
+    consumed_by_payment_id: null
+    source_payment_id: p1
+    source_request_id: null
+    has_manager: true
+expect:
+  outcome: 4

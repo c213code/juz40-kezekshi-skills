@@ -1,0 +1,5 @@
+text: a@example.com +77000000001 номерін +77000000002 осыған ауыстыру керек
+results: {}
+expect:
+  fallback: agent
+  reason: неоднозначный контакт

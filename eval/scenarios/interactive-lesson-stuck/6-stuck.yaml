@@ -1,0 +1,38 @@
+text: a@example.com практикалық сабақта келесі сұраққа өтілмей тұр, видео 100% қаралған
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: p1
+    created_at: '2026-09-01T10:00:00'
+  interactive-student-state:
+  - active_groups: 3
+    open_14d: 1
+    lesson: 1-MONTH 4-WEEK | ПРАКТИКАЛЫҚ САБАҚ
+    lesson_id: l1
+    group_id: g1
+    lesson_status: CREATED
+    score: null
+    max_score: 20
+    touched_almaty: '2026-12-11T21:05:00'
+    period: 1-ай 4-апта
+    deadline_almaty: '2026-12-14T23:59:00'
+    deadline_passed: false
+    cache_only: false
+    group_done: 18
+    group_done_48h: 7
+    group_open: 4
+    lesson_done_48h: 640
+    lesson_touched_48h: 910
+    lesson_checked: 3000
+    lesson_done_sample: 2410
+    lesson_rarely_done: false
+expect:
+  outcome: 6

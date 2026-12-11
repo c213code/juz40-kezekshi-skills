@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from build_playbooks import read_front_matter, write_index  # noqa: E402
-from check_playbooks import check_query, check_tree, check_v2, stale  # noqa: E402
+from check_playbooks import _progresses_deleted_problems, check_query, check_text, check_tree, check_v2, stale  # noqa: E402
 
 V2 = """---
 id: 8-09
@@ -21,6 +21,7 @@ inputs: ["email"]
 queries: ["student-by-contact"]
 fills: ["ай"]
 code: ["juz40:src/A.java"]
+logs: ["--user <почта> --at <время> --minutes 30 --errors"]
 verified: {"date": "2026-11-30", "juz40": "abc1234"}
 ---
 # Опрос продления не показывается
@@ -97,6 +98,14 @@ class CheckV2Test(unittest.TestCase):
         for word in ("Иначе", "иначе.", "«иначе»"):
             self.assertEqual(check_v2("8-09.md", V2.replace("| 2 | иначе |", f"| 2 | {word} |"), QUERIES), [], word)
 
+    def test_logs_key_required_and_must_be_logs_py_arguments(self):
+        no_logs = V2.replace('logs: ["--user <почта> --at <время> --minutes 30 --errors"]\n', "")
+        self.assertTrue(any("logs" in v for v in check_v2("8-09.md", no_logs, QUERIES)))
+        bad = V2.replace('"--user <почта> --at <время> --minutes 30 --errors"', '"посмотри логи"')
+        self.assertTrue(any("logs" in v for v in check_v2("8-09.md", bad, QUERIES)))
+        none = V2.replace('["--user <почта> --at <время> --minutes 30 --errors"]', '[]')
+        self.assertTrue(any("logs" in v for v in check_v2("8-09.md", none, QUERIES)))
+
     def test_two_line_tebe_flagged(self):
         bad = V2.replace("Тебе: ничего, отправь ответ.", "Тебе: ничего,\nотправь ответ.")
         self.assertTrue(check_v2("8-09.md", bad, QUERIES))
@@ -125,6 +134,63 @@ class QueryTest(unittest.TestCase):
 
     def test_valid_query_passes(self):
         self.assertEqual(check_query("student-by-contact.sql", self.GOOD), [])
+
+    def test_query_progresses_deleted_must_match_partial_index(self):
+        bad = "-- id: x\n-- params: :s\nselect count(*) from progresses p where p.student_id = :s and not p.deleted;\n"
+        self.assertTrue(any("p.deleted is false" in v for v in check_query("x.sql", bad)))
+        eq = bad.replace("not p.deleted", "p.deleted = false")
+        self.assertTrue(check_query("x.sql", eq))
+        good = bad.replace("not p.deleted", "p.deleted is false")
+        self.assertEqual(check_query("x.sql", good), [])
+        other = "-- id: x\n-- params: :s\nselect count(*) from groups g where not g.deleted;\n"
+        self.assertEqual(check_query("x.sql", other), [])
+
+    def test_query_progresses_deleted_scope_is_one_statement(self):
+        multi = ("select 1 from progresses p where p.student_id = :s and p.deleted is false;\n"
+                 "select 1 from payment_histories p where not p.deleted;\n")
+        self.assertEqual(_progresses_deleted_problems(multi), [])
+        do_block = ("do $$ begin\n  perform 1 from progresses where deleted is false;\n"
+                    "  perform 1 from groups where not deleted;\nend $$;\n")
+        self.assertEqual(_progresses_deleted_problems(do_block), [])
+        real = ("select 1 from groups g where not g.deleted;\n"
+                "select 1 from progresses p where p.student_id = :s and not p.deleted;\n")
+        self.assertTrue(any("только для progresses" in v for v in _progresses_deleted_problems(real)))
+
+    def test_statement_scope_ignores_comments_and_literals(self):
+        in_comment = "select 1 from progresses p where p.a = 1 -- ; \n and not p.deleted;\n"
+        self.assertTrue(any("только для progresses" in v for v in _progresses_deleted_problems(in_comment)))
+        apostrophe = ("select 1 from progresses p where p.a = 1 -- it's\n and not p.deleted;\n"
+                      "select 1 from groups g where g.n = 'x';\n")
+        self.assertTrue(any("только для progresses" in v for v in _progresses_deleted_problems(apostrophe)))
+        literal = "select 1 from progresses p where p.a = ';' and p.deleted is false;\n"
+        self.assertEqual(_progresses_deleted_problems(literal), [])
+
+    def test_query_progresses_deleted_forms_and_scope(self):
+        head = "-- id: x\n-- params: :s\n"
+        for cond in ("not (p.deleted)", "p.deleted is not true", "p.deleted <> true"):
+            sql = head + f"select 1 from progresses p where p.student_id = :s and {cond};\n"
+            self.assertTrue(check_query("x.sql", sql), cond)
+        bare = head + "select 1 from users u join progresses on progresses.student_id = u.id where not deleted;\n"
+        self.assertTrue(any("только для progresses" in v for v in check_query("x.sql", bare)))
+        bare_ok = bare.replace("not deleted", "deleted is false")
+        self.assertEqual(check_query("x.sql", bare_ok), [])
+        # тот же алиас у другой таблицы в соседнем подзапросе — не progresses, не ругаемся
+        other = head + ("select (select count(*) from progresses p where p.student_id = :s and p.deleted is false),"
+                        " (select count(*) from payment_histories p where p.student_id = :s and not p.deleted);\n")
+        self.assertEqual(check_query("x.sql", other), [])
+        only_other = head + "select count(*) from payment_histories p where not p.deleted;\n"
+        self.assertEqual(check_query("x.sql", only_other), [])
+        nested = head + ("select 1 from progresses p where p.deleted is false and exists"
+                         " (select 1 from payment_histories p where not p.deleted);\n")
+        self.assertEqual(check_query("x.sql", nested), [])
+        playbook = "# x\n\n```sql\nselect 1 from progresses p where p.student_id = 'x' and not p.deleted;\n```\n"
+        self.assertTrue(any("только для progresses" in v for v in check_text("lessons-progress/x.md", playbook)))
+        self.assertFalse(any("только для progresses" in v
+                             for v in check_text("lessons-progress/x.md", playbook.replace("not p.deleted",
+                                                                                          "p.deleted is false"))))
+        correlated = head + ("select 1 from groups g where exists"
+                             " (select 1 from progresses p where p.group_id = g.id and not p.deleted);\n")
+        self.assertTrue(check_query("x.sql", correlated))
 
     def test_write_flagged(self):
         self.assertTrue(check_query("x.sql", "-- id: x\n-- params:\nupdate users set deleted = true where id = 1;\n"))

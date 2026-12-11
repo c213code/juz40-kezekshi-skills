@@ -1,0 +1,5 @@
+text: a@example.com видеосабақ ашылмай тұр
+results:
+  student-by-contact: []
+expect:
+  outcome: 0

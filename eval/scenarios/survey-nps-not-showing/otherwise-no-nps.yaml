@@ -1,0 +1,25 @@
+text: a@example.com нпс шықпай тұр
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: p1
+    created_at: '2026-09-01T10:00:00'
+  surveys-nps-state:
+  - is_parent: false
+    kids: 1
+    nps_running: null
+    nps_ended: null
+    nps_end: null
+    nps_answered: null
+    in_nps: false
+expect:
+  fallback: agent
+  reason: исход 8

@@ -1,0 +1,37 @@
+text: a@example.com кіре алмай тұр
+results:
+  accounts-by-contact-all:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: true
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  - id: s0
+    username: A@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: null
+    roles:
+    - STUDENT
+    deleted: true
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-08-01T10:00:00'
+  accounts-login-state:
+  - id: s1
+    username: a@example.com
+    deleted: true
+    is_soft_registration: false
+    has_password: true
+    login_has_upper: false
+    lower_login_taken: false
+    is_parent: false
+    last_activity_almaty: '2026-12-01T10:00:00'
+expect:
+  outcome: 2

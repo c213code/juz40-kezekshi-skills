@@ -38,7 +38,7 @@
 
 ## Кредиты
 
-- `student_credits`: `BOOKING` (бронь 10 000, со сроком), `RENEWAL_PREPAYMENT` (предоплата продления 5 000, со сроком), `REFUND_CREDIT` (бессрочный, доступ не трогает). Код: `CreditType`, `StudentCredit`.
+- `student_credits`: `BOOKING` (бронь 10 000, со сроком), `RENEWAL_PREPAYMENT` (предоплата продления 5 000, со сроком), `REFUND_CREDIT` (бессрочный, доступ не трогает; исключение — сгоревшая предоплата продления, применённая «Қолдану»: новый `REFUND_CREDIT` со сроком, сгорает снова, `StudentCreditService.reviveBurned`). Откуда кредит — поле `origin` в `payments-student-credits`: по заявке и платежу-источнику, а у кредита «только сотрудник» (`grantRefundCredit` без источников: возврат списанного, перенос оплаты, прошедший месяц, SQL 1-01) — по 0-операции-носителю рядом по времени. Код: `CreditType`, `StudentCredit`.
 - Живой кредит: `consumed_at` пуст, `expires_at` пуст или в будущем. Ищется по `student_id` ИЛИ `lower(mail)`. Следующая ссылка зачитывает его сама (`applied_credit`), старейший первым. Код: `StudentCreditService.liveCredits`, `consumeUpTo`, `StudentCreditRepository.findUnconsumedOfStudent`.
 - Инвариант: сумма строк `CREDIT` в леджере ученика равна живому остатку. Рождение кредита пишет `CREDIT +N`, зачёт и сгорание `CREDIT −N`. Прямая вставка в `student_credits` без строки леджера его ломает.
 - Сгорание просроченного: шедулер каждый час в :15, `consumed_at`, `remaining = 0`, `burn_operation_id` → 0-операция без ученика `CREDIT −N` (поток-якорь) + `FORGIVEN +N`. Сгоревшая предоплата снимает окна, сгоревшая бронь выводит из групп неоплаченных потоков. Код: `StudentCreditService.expireOverdue`, `recordCreditBurn`.

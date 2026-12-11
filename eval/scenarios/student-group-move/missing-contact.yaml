@@ -1,0 +1,4 @@
+text: Оқушы бұрынғы кураторында болған, қазір топтан табылмай тұр
+results: {}
+expect:
+  missing_contact: true

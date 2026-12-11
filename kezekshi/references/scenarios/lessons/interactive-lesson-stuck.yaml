@@ -1,0 +1,53 @@
+id: interactive-lesson-stuck
+title: "ПС (интерактивный урок) не завершается: «Келесі» не активна, вопрос не нажимается, «орындалмады»"
+area: lessons
+signs:
+  - "пс аяқталмай тұр, есеп орындалмады деп тұр"
+  - "ПС-дағы сұрақтар қате деп шыға береді"
+  - "ҚЖ бейнесі қаралса да, тексеру батырмасы шықпай тұр"
+  - "практикалық сабақта келесі сұраққа өтілмей тұр, видео 100% қаралған"
+  - "келесі деген кнопка жоқ"
+  - "практикалық сабақта бір сұрақ басылмай тұр"
+  - "интерактивный урок не завершается"
+  - "кнопка «Келесі» не активна"
+inputs:
+  contact: {from: text, kind: email_or_phone, required: true}
+steps:
+  - query: student-by-contact
+    as: student
+    params: {contact: input.contact}
+  - query: interactive-student-state
+    as: ia
+    params: {student_id: student.id}
+outcomes:
+  - when: "rows(student) == 0"
+    answer: "Бұл пошта немесе нөмір бойынша аккаунт табылмады. Оқушы платформаға кіретін логинді жіберіңіз."
+    duty: "ничего, отправь ответ и жди логин"
+  - when: "rows(student) > 1"
+    answer: "Бұл байланысқа бірнеше аккаунт тіркелген. Оқушы кіретін поштаны жіберіңіз."
+    duty: "у контакта несколько аккаунтов: дождись почты, по которой ученик входит"
+  - when: "first(ia).active_groups == 0"
+    answer: "Оқушы қазір ешбір топта жоқ, сондықтан сабақтары ашылмайды."
+    duty: "живых участий нет — это доступ, а не ПС: сценарии courses-not-visible, student-group-move"
+  - when: "first(ia).lesson == None"
+    answer: "Оқушының соңғы 14 күнде практикалық сабақ (ПС) бойынша прогресі жоқ. Қай сабақ екенін, пәні мен ай-аптасын не сабақ сілтемесін жіберіңіз."
+    duty: "строк прогресса INTERACTIVE за 14 дней в живых группах нет: урок не открывался, открыт в другой группе или речь о другом типе (Live сабақ — PRACTICAL, тест). Ответы незавершённого ПС лежат в quiz-Redis и в базу могут ещё не попасть — смотри ключ studentInteractiveLessonPassingCache в prod-quiz"
+  - when: "first(ia).lesson_status == 'SUCCESS'"
+    answer: "Оқушының соңғы ПС-ы «{ia.lesson}» аяқталған, балы {ia.score}/{ia.max_score}. Басқа сабақ туралы болса, пәні мен ай-аптасын жазыңыз."
+    duty: "незавершённых ПС за 14 дней нет, последний сдан ({ia.period}, {ia.touched_almaty|date}). Балл не тот — 5-02, 5-04; просят открыть заново — сценарий lesson-locked"
+  - when: "first(ia).lesson_status == 'CREATED' and first(ia).lesson_checked >= 50 and first(ia).lesson_touched_48h >= 10 and first(ia).lesson_done_48h == 0 and first(ia).lesson_rarely_done == True"
+    answer: "Соңғы 2 күнде «{ia.lesson}» сабағымен жұмыс істеген {ia.lesson_touched_48h} оқушының ешқайсысы оны аяқтамаған, бұл сабақтың өз ақауы болуы мүмкін. Тексеріп жатырмыз, нәтижесін хабарлаймыз."
+    duty: "по уроку {ia.lesson_id} из выборки {ia.lesson_checked} строк сдали всего {ia.lesson_done_sample} (< 10 %), за 48 ч трогали {ia.lesson_touched_48h}, сдали 0: похоже на поломку урока (видео-элемент без отметки просмотра, неактивный item, вопрос без верного ответа). Открой урок в режиме методиста, логи /v1/students/progresses/groups/…/interactive/…; сообщи методисту и владельцу, не отвечай по одному"
+    risk: mass
+  - when: "first(ia).lesson_status == 'CREATED'"
+    answer: "Оқушының «{ia.lesson}» сабағындағы сақталған жауаптары мен видео белгілерін тексеріп жатырмыз, түзелген соң хабарлаймыз. Оған дейін сабақты бір құрылғыдан, бір браузер бетінен ғана ашсын."
+    duty: "урок {ia.lesson_id}, группа {ia.group_id} ({ia.period}, дедлайн прошёл: {ia.deadline_passed}); у одногруппников сдали {ia.group_done}, за 48 ч {ia.group_done_48h}, в процессе {ia.group_open}; только в Redis (в базе ответов нет): {ia.cache_only}. Ответы незавершённого ПС — quiz-Redis prod-quiz, ключ studentInteractiveLessonPassingCache::<student>_<group>_<lesson>, база — копия (5-11). «Келесі» серая — видео-элемент не засчитан (videoViewed/percent): найти item в interactive_lesson_items, поправить passing и удалить ключ (Redis-команды запускает владелец, /v1/test/evicting этот ключ не видит). Временный обход — пройти с сайта или из приложения, на другом устройстве"
+    risk: data
+  - when: otherwise
+    fallback: agent
+    duty: "последний ПС в статусе {ia.lesson_status} (FAILED, IN_REVIEW, RETURNED): не по сценарию, разбор по 5-11, 5-02"
+examples:
+  - "a@example.com пс аяқталмай тұр, 7-есеп орындалмады деп тұр, бірақ қж шығыпты"
+  - "+77000000001 практикалық сабақта келесі сұраққа өтілмей тұр, видео 100% қаралған"
+  - "b@example.com ПС-дағы сұрақтар қате деп шыға береді, айфон 15"
+verified: {date: "2026-12-12", juz40: "4c0fc6803a", juz40-front: "f4de6eca77"}

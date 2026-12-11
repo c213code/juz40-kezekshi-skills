@@ -1,0 +1,26 @@
+text: a@example.com екі пәнге сілтеме керек, смарт пен джуниор бірге алынбайды деп
+  шығып тұр
+results:
+  accounts-by-contact-all:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - CURATOR
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  payments-family-months:
+  - paid_months: 0
+    fam_month: null
+    fam_year: null
+    fam_type: null
+    fam_stream: null
+    mixed_months: 0
+    mix_month: null
+    mix_year: null
+expect:
+  outcome: 4

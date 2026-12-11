@@ -1,0 +1,38 @@
+text: a@example.com +77000000001 номерін өзбек номерге ауыстыру керек
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  accounts-phone-holders:
+  - id: s1
+    username: a@example.com
+    phone_number: '+77000000001'
+    roles: '{STUDENT}'
+    deleted: false
+    is_soft_registration: false
+    only_student: true
+    groups: 2
+    payments: 1
+    created_at: '2026-10-01T10:00:00'
+  accounts-phone-dup-precheck:
+  - old_phone: '+77000000001'
+    dup_rows: 0
+    discount_rows: 0
+    payment_rows: 2
+    whitelist_rows: 0
+    student_rows: 1
+    total: 3
+  accounts-phone-kind:
+  - admin_ok: true
+    foreign: false
+expect:
+  outcome: 6

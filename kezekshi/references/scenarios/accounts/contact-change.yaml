@@ -1,0 +1,104 @@
+id: contact-change
+title: Сменить телефон или почту, поменять местами контакты ученика и родителя
+area: accounts
+signs:
+  - "номерін ауыстырып бере аласыздар ма"
+  - "осы номерге ауыстыру керек"
+  - "номер ауыспай тұр, қате деп шығады"
+  - "почтасын ауыстырып беріңіз"
+  - "оқушы мен ата-ананың номерлері ауысып кеткен"
+  - "рөлдерін ауыстырып беріңіз"
+  - "шетелдік номерге ауыстыру"
+  - "сменить номер ученика"
+  - "поменять контакты ученика и родителя местами"
+inputs:
+  contact: {from: text, kind: email, required: true}
+  new_phone: {from: text, kind: phone, required: false}
+steps:
+  - query: student-by-contact
+    as: student
+    params: {contact: input.contact}
+  - query: accounts-phone-holders
+    as: holders
+    params: {digits: input.new_phone}
+  - query: accounts-phone-kind
+    as: num
+    params: {digits: input.new_phone}
+  - query: accounts-phone-dup-precheck
+    as: plan
+    params: {student_id: student.id, dup_id: holders.id, dup_phone: holders.phone_number}
+outcomes:
+  - when: "rows(student) == 0"
+    answer: "Бұл пошта бойынша аккаунт табылмады. Оқушы платформаға кіретін поштаны жіберіңіз."
+    duty: "ничего, жди почту, по которой ученик входит"
+  - when: "rows(student) > 1"
+    answer: "Бұл поштаға бірнеше аккаунт тіркелген. Нөмір қай аккаунтқа керек екенін нақтылап жіберіңіз."
+    duty: "по почте несколько аккаунтов (логины, различающиеся регистром): номер не трогать, пока не ясно, на какой аккаунт"
+  - when: "'PARENT' in first(student).roles"
+    answer: "Бұл пошта ата-ананың аккаунтына тіркелген. Оқушы мен ата-ананың деректерін орындарымен ауыстыру керек пе, әлде ата-ананың нөмірін ғана ма?"
+    duty: "аккаунт с ролью PARENT; обмен контактами ученика и родителя — только вручную (уникальные логин и номер), не кнопкой"
+  - when: "rows(holders) == 0 and first(num).admin_ok == True"
+    answer: "Оқушының нөмірі {input.new_phone} болып ауыстырылды."
+    duty: "номер свободен: смени в админке, профиль ученика (POST /v1/admin/users/{student.id}/change) — копии и кеш профиля обновятся сами; ответ после смены"
+    risk: data
+  - when: "rows(holders) == 0 and first(num).foreign == True"
+    answer: "Оқушының нөмірі {input.new_phone} болып ауыстырылды, кіру бұрынғыдай пошта арқылы. Шетелдік нөмірге SMS келмеуі мүмкін, WhatsApp хабарламалары үшін оқушы келісімін қайта берсін."
+    duty: "номер свободен, иностранный: админка его не примет (@ValidKzPhone), смена только SQL по 4-01, исход 7 — users.phone_number как {input.new_phone} и копии (accounts-contact-copies), затем сброс userProfileCache::{student.id}; ответ после смены"
+    risk: data
+  - when: "rows(holders) == 0"
+    fallback: agent
+    duty: "номер {input.new_phone} свободен, но код оператора не казахстанский — админка его не примет (@ValidKzPhone): скорее опечатка или городской номер, уточни номер у куратора; если это правда Россия (+7 9xx) — SQL по 4-01, исход 7"
+  - when: "first(holders).id == first(student).id"
+    answer: "Оқушының аккаунтында {input.new_phone} нөмірі қазірдің өзінде тұр. Ескі нөмір көрінсе, 20 минуттан кейін бетті жаңартсын."
+    risk: data
+    duty: "номер {input.new_phone} уже у этого ученика: либо уже сменили, либо в тексте старый номер, а новый иностранный с кодом, который сценарий не распознаёт (распознаёт +7, +998, +996), — тогда SQL по 4-01, исход 7"
+  - when: "'PARENT' in first(holders).roles and first(holders).deleted == False"
+    answer: "Бұл нөмір ата-ананың аккаунтына тіркелген, бір нөмір екі аккаунтта бола алмайды. Оқушының өз нөмірін жіберіңіз."
+    duty: "номер у родителя ({holders.username}): не забирать; если ученик и родитель перепутаны местами — обмен вручную"
+  - when: "first(holders).only_student == False and first(holders).deleted == False"
+    answer: "Бұл нөмір платформадағы қызметкер аккаунтына тіркелген, сондықтан оны оқушыға ауыстыру мүмкін емес. Оқушының өз нөмірін тексеріп жіберіңіз."
+    duty: "номер у живого аккаунта {holders.username} с ролями {holders.roles} (не только ученик: сотрудник, учитель): кнопкой не снимать; чей номер на самом деле — выяснить у куратора и владельца аккаунта, смена у сотрудника только вручную по 4-01"
+    risk: data
+  - when: "first(holders).deleted == False and (first(holders).groups > 0 or first(holders).payments > 0)"
+    answer: "Бұл нөмір платформадағы басқа оқушы аккаунтына тіркелген, сондықтан ауыстыру мүмкін емес. Оқушы қай аккаунтта оқитынын нақтылап беріңіз."
+    duty: "номер у живого аккаунта {holders.username} с группами или оплатами: часто второй аккаунт того же ученика, номер не освобождать, пока не ясно чей"
+  - when: "rows(holders) == 1 and first(holders).groups == 0 and first(holders).payments == 0 and first(holders).only_student == True and first(plan).dup_rows == 1 and first(plan).student_rows == 1 and first(num).foreign == True"
+    answer: "Оқушының нөмірі {input.new_phone} болып ауыстырылды, кіру бұрынғыдай пошта арқылы. Шетелдік нөмірге SMS келмеуі мүмкін, WhatsApp хабарламалары үшін оқушы келісімін қайта берсін."
+    duty: "иностранный номер держит пустой дубликат-ученик {holders.username} (роли только STUDENT, без групп и оплат): «Правка» (та же, что в следующем исходе) снимает номер с него и ставит ученику вместе с копиями; потом один сброс userProfileCache::{student.id}; ответ после"
+    risk: data
+    fix: &dup_fix
+      sql: |
+        BEGIN;
+        UPDATE users SET phone_number = NULL, updated_at = now() at time zone 'utc', version = version + 1
+         WHERE id = :dup_id AND id <> :student_id AND phone_number = :dup_phone
+           AND 'STUDENT' = ALL(roles) AND 'STUDENT' = ANY(roles)
+           AND NOT EXISTS (SELECT 1 FROM groups_students g WHERE g.user_id = :dup_id)
+           AND NOT EXISTS (SELECT 1 FROM payment_histories p WHERE p.student_id = :dup_id);
+        UPDATE discount_user_details SET username = :new_phone
+         WHERE student_id = :student_id AND NOT deleted AND username = :old_phone;
+        UPDATE payment_histories SET phone_number = :new_phone
+         WHERE student_id = :student_id;
+        UPDATE notification_delivery_whitelist SET phone_number = :new_phone, updated_at = now() at time zone 'utc'
+         WHERE user_id = :student_id AND NOT deleted;
+        UPDATE users SET phone_number = :new_phone, updated_at = now() at time zone 'utc', version = version + 1
+         WHERE id = :student_id AND NOT deleted AND username LIKE '%@%'
+           AND coalesce(phone_number, 'none') = :old_phone;
+        COMMIT;
+      params: {student_id: student.id, dup_id: holders.id, dup_phone: holders.phone_number, new_phone: input.new_phone, old_phone: plan.old_phone}
+      tables: [users, discount_user_details, payment_histories, notification_delivery_whitelist]
+      precheck: accounts-phone-dup-precheck
+      expected_rows: "first(plan).total"
+      verify: accounts-contact-copies
+  - when: "rows(holders) == 1 and first(holders).groups == 0 and first(holders).payments == 0 and first(holders).only_student == True and first(plan).dup_rows == 1 and first(plan).student_rows == 1"
+    answer: "Оқушының нөмірі {input.new_phone} болып ауыстырылды. Ескі нөмір көрінсе, 20 минуттан кейін бетті жаңартсын."
+    duty: "номер держит пустой дубликат-ученик {holders.username} (роли только STUDENT, без групп и оплат): «Правка» снимает номер с него и ставит ученику вместе с копиями; потом один сброс userProfileCache::{student.id}; ответ после"
+    risk: data
+    fix: *dup_fix
+  - when: otherwise
+    fallback: agent
+    duty: "не по сценарию (номер у удалённого аккаунта с группами или у удалённого сотрудника, несколько держателей, план правки не сошёлся): разбор по 4-01, 4-02"
+examples:
+  - "a@example.com нөмерін +77000000001 осыған ауыстыру керек, менен ауыспай тұр"
+  - "b@example.com оқушы мен ата-ананың номері ауысып кеткен, рөлдерін ауыстырып беріңіз"
+  - "c@example.com осы оқушы номерін өзбекстандық +998900000001 номеріне ауыстыру керек"
+verified: {date: "2026-12-11", juz40: "4c0fc6803a", juz40-front: "9b1c09478c"}

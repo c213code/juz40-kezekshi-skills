@@ -1,0 +1,69 @@
+id: login-failed
+title: "Ученик не может войти: забыл пароль, не пришла ссылка регистрации или SMS"
+area: accounts
+signs:
+  - "платформаға кіре алмай тұр"
+  - "логин немесе пароль қате деп шығады"
+  - "құпиясөзін ұмытып қалған"
+  - "сброс жасаса хат келмейді"
+  - "тіркелу сілтемесі керек"
+  - "смс келмеді"
+  - "не может войти на платформу"
+  - "забыл пароль"
+inputs:
+  contact: {from: text, kind: email_or_phone, required: true}
+steps:
+  - query: accounts-by-contact-all
+    as: student
+    params: {contact: input.contact}
+  - query: accounts-login-state
+    as: login
+    params: {student_id: student.id}
+outcomes:
+  - when: "rows(student) == 0"
+    answer: "Бұл пошта немесе нөмір бойынша аккаунт табылмады. Оқушы төлем кезінде көрсеткен поштаны немесе нөмірді нақтылап жіберіңіз."
+    duty: "ничего, жди другой контакт"
+  - when: "count(student, \"deleted\", False) > 1"
+    answer: "Бұл байланысқа бірнеше аккаунт тіркелген. Оқушы қай поштамен кіріп жүргенін жіберіңіз."
+    duty: "у контакта несколько живых аккаунтов: дождись почты, по которой ученик входит"
+  - when: "first(login).deleted == True"
+    answer: "Бұл аккаунт өшірілген, сондықтан кіре алмайды. Оқушы басқа поштамен оқып жүрген болса, соны жіберіңіз."
+    duty: "аккаунт удалён: ищи живой аккаунт ученика; восстанавливать только по решению менеджера"
+  - when: "first(login).has_password == False"
+    answer: "Оқушы тіркелуді әлі аяқтамаған, сондықтан кіре алмайды. Тіркелу сілтемесін SMS пен поштаға қайта жібереміз, сол сілтеме арқылы аяқтасын."
+    risk: data
+    duty: "POST /v1/users/{student.id}/sendregistrationlink (уходят письмо и SMS); иностранный номер — SMS не дойдёт, ссылку дай вручную: GET /v1/paymenthistories/registration/link/<payment_id>"
+  - when: "first(login).is_soft_registration == True"
+    fallback: agent
+    duty: "мягкая регистрация (лид с сайта): вход по коду из SMS; смотри логи /v1/auth за время попытки"
+  - when: "first(login).login_has_upper == True and first(login).lower_login_taken == False"
+    answer: "Логинде бас әріп болғандықтан жүйе аккаунтты пошта арқылы таппай тұрған, түзеттік. Енді бұрынғы құпиясөзімен пошта арқылы кіре алады."
+    duty: "логин {login.username} с заглавными: «Правка» переводит его в нижний регистр, пароль прежний; ответ после"
+    risk: data
+    fix:
+      sql: |
+        BEGIN;
+        UPDATE users SET username = lower(username), updated_at = now() at time zone 'utc', version = version + 1
+         WHERE id = :student_id AND NOT deleted AND username <> lower(username)
+           AND NOT EXISTS (SELECT 1 FROM users x WHERE lower(x.username) = lower(users.username) AND x.id <> users.id);
+        COMMIT;
+      params: {student_id: student.id}
+      tables: [users]
+      precheck: accounts-login-lowercase-precheck
+      expected_rows: "1"
+      verify: accounts-login-state
+  - when: "first(login).login_has_upper == True"
+    answer: "Логинде бас әріп бар, сондықтан пошта арқылы кіре алмайды. Әзірге телефон нөмірі мен құпиясөзі арқылы кірсін."
+    duty: "логин в нижнем регистре уже занят другим аккаунтом: кнопкой нельзя, разбор дубля вручную (7-05)"
+    risk: data
+  - when: "first(login).has_password == True"
+    answer: "Аккаунт белсенді, тіркелу аяқталған: «Құпиясөзді ұмыттым» арқылы нөмір немесе пошта бойынша жаңа құпиясөз орнатсын. Код келмесе, қай арнаға (SMS немесе пошта) келмегенін жазыңыз."
+    duty: "ничего не обещано; если код так и не приходит — родителю POST /v2/users/{student.id}/reset-password (пароль уйдёт сам), ученику ручки сброса нет, решать с владельцем; пароль в общий чат не писать"
+  - when: otherwise
+    fallback: agent
+    duty: "не по сценарию: разбор по 7-05 и логам входа"
+examples:
+  - "a@example.com оқушы платформаға кіре алмай отыр, логин немесе пароль қате деп шығады"
+  - "+77000000004 сброс жасаса хат келмейді, тіркелу сілтемесі керек"
+  - "b@example.com оқушы құпиясөзін ұмытып қалды, код келмей жатыр"
+verified: {date: "2026-12-10", juz40: "e126883778", juz40-front: "9b1c09478c"}

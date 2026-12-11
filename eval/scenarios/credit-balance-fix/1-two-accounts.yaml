@@ -1,0 +1,36 @@
+text: +77000000001 10к кредит беру керек
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  - id: s2
+    username: b@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  payments-credit-state:
+  - live_credit: 0
+    ledger_credit: 0
+    open_links: 0
+    open_links_with_credit: 0
+    open_requests: 0
+    forgiven_net: 0
+    burned_credits: 0
+  payments-student-credits: []
+expect:
+  outcome: 1

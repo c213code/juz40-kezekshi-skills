@@ -1,0 +1,20 @@
+text: a@example.com нөмірін +77000000002 осыған ауыстыру керек, менен ауыспай тұр
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - PARENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  accounts-phone-holders: []
+  accounts-phone-kind:
+  - admin_ok: true
+    foreign: false
+expect:
+  outcome: 2

@@ -1,0 +1,72 @@
+id: task-progress-wrong
+title: "Задание выполнено, а статус, балл или «кешікті» неверные; тест не завершается"
+area: lessons
+signs:
+  - "теориялық сабақ дедлайнға дейін қаралса да, кешікті деп шығып тұр"
+  - "тапсырма орындалса да, мерзімі өткен тапсырмалар қатарында тұр"
+  - "орындап қойған еді, орындалмаған деп тұр"
+  - "тест аяқталмай тұр"
+  - "тестті аяқтауды басса, тест басталмады деп шығады"
+  - "барлығын дұрыс белгілеген, бірақ нәтижеде 44/45 деп тұр"
+  - "куиз нәтижесі платформаға түспей тұр"
+  - "видео қаралған, бірақ жұлдыз нормасына есептелмеді"
+  - "задание выполнено, а показывает невыполненным"
+  - "стоит «кешікті», хотя сдал вовремя"
+inputs:
+  contact: {from: text, kind: email_or_phone, required: true}
+steps:
+  - query: student-by-contact
+    as: student
+    params: {contact: input.contact}
+  - query: lessons-progress-issues
+    as: prog
+    params: {student_id: student.id}
+outcomes:
+  - when: "rows(student) == 0"
+    answer: "Бұл пошта немесе нөмір бойынша аккаунт табылмады. Оқушы платформаға кіретін логинді жіберіңіз."
+    duty: "ничего, отправь ответ и жди логин"
+  - when: "rows(student) > 1"
+    answer: "Бұл байланысқа бірнеше аккаунт тіркелген. Оқушы кіретін поштаны жіберіңіз."
+    duty: "у контакта несколько аккаунтов: дождись почты, по которой ученик входит"
+  - when: "first(prog).unfinished_tests > 0"
+    answer: "Оқушының {prog.unfinished_tests} тесті (мысалы, «{prog.unfinished_lesson}») басталған, бірақ аяқталмаған, жіберілмеген. «Аяқтау» басқанда қате шықса, скринін жіберіңіз, ал басқа тапсырма туралы болса, пәні мен ай-аптасын жазыңыз."
+    duty: "прогресс CREATED с quiz_start_time: «Аяқтау» не дошёл до /finish. Ответы — Redis studentQuizAnswersCache (prod-quiz, 5 дней) и Kibana; балл по логам ставит только решение координатора (9-10), открыть дедлайн — откроется всей группе. Лекций с «кешікті»-багом (5-06) у ученика {prog.lecture_fixable}: если жалоба про них — правка из 5-06 вручную"
+  - when: "first(prog).retake_required > 0"
+    answer: "Оқушының {prog.retake_required} тапсырмасы (мысалы, «{prog.retake_lesson}») «қайта тапсыру керек» күйінде, қайта тапсырса не куратор бағасын өзгертсе, бұл күй алынады. Басқа тапсырма туралы болса, пәні мен ай-аптасын жазыңыз."
+    duty: "is_retake_required = true: так задумано, правка не нужна; в «Мерзімі өтті» задание попадает, только если дедлайн прошёл и статус не SUCCESS/IN_REVIEW; жалоба про балл — 5-04, 5-21. Лекций с «кешікті»-багом (5-06) у ученика {prog.lecture_fixable}: если жалоба про них — правка из 5-06 вручную"
+  - when: "first(prog).lecture_minitest_late > 0 and first(prog).lecture_fixable == 0"
+    answer: "Оқушының {prog.lecture_minitest_late} теориялық сабағында (мысалы, «{prog.late_lesson}») мини-тест дедлайннан кейін тапсырылған, «кешікті» сол уақытпен есептеледі. Басқа тапсырма туралы болса, пәні мен ай-аптасын жазыңыз."
+    duty: "по правилам: finish_time лекции ставит сдача мини-теста; видео вовремя «кешікті» не снимает; лекций с «кешікті»-багом нет. Если жалоба про другое задание — разбор по 5-04, 5-05, 5-21"
+  - when: "first(prog).lecture_fixable > 0"
+    answer: "Оқушының {prog.lecture_fixable} теориялық сабағы дедлайнға дейін қаралған, бірақ жүйелік қатемен «кешікті» деп тұрған еді, түзеттік. Бетті жаңартса, белгі кетеді, ал басқа тапсырма туралы болса, пәні мен ай-аптасын жазыңыз."
+    duty: "баг: лекция SUCCESS по видео без finish_time, фронт рисует «Кешікті» (5-06, 5-20); баг массовый, правка только по просьбе про этого ученика. Если просили не про лекции — правку не жми, разбор по 5-04/5-21/9-10. Ещё {prog.lecture_minitest_late} лекций с мини-тестом после дедлайна — там «кешікті» верно, допиши это в ответ. «Правка» ставит finish_time = updated_at у {prog.lecture_fixable} лекций ТС за 30 дней, изменённых до дедлайна; потом один вызов evicting studentLessonAndProgressCache::{student.id}_ (не в цикле); звёзды за дни с такими лекциями — куратор «Қалпына келтіру» (9-03); ответ после"
+    risk: data
+    # updated_at здесь намеренно не трогаем: он — время просмотра, из него ставится finish_time (в SET берётся
+    # старое значение), а GroupRepository (juz40 origin/master, GroupRepository.java:1538, :1651) берёт
+    # p.updated_at лекции как время последнего урока — now() сдвинул бы эти лекции в «последние».
+    # version не управляется JPA (@Version закомментирован, BaseEntity.java:36-37), +1 только для истории.
+    fix:
+      sql: |
+        BEGIN;
+        UPDATE progresses SET finish_time = updated_at, version = version + 1
+         WHERE student_id = :student_id AND status = 'SUCCESS' AND finish_time IS NULL AND NOT deleted
+           AND lesson_id IN (SELECT l.id FROM lessons l
+                              WHERE l.lesson_type = 'LECTURE' AND l.rating_task_type = 'TEORIYALYK_TAPSYRMA'
+                                AND l.with_deadline AND l.deadline < now() at time zone 'utc'
+                                AND l.deadline >= now() at time zone 'utc' - interval '30 days'
+                                AND l.deadline >= progresses.updated_at);
+        COMMIT;
+      params: {student_id: student.id}
+      tables: [progresses]
+      precheck: lessons-progress-issues
+      expected_rows: "first(prog).lecture_fixable"
+      verify: lessons-progress-issues
+  - when: otherwise
+    fallback: agent
+    duty: "кешікті-багов, ретейков и незавершённых тестов нет: балл не сходится с ответами (5-04, 5-21), вариант теста (5-05), квиз после дедлайна — только жаттығу талпынысы, сброс теста куратором и кеш (5-01)"
+examples:
+  - "a@example.com теориялық сабақ дедлайнға дейін толық қаралса да, кешікті деп шығып тұр, балл толық"
+  - "+77000000001 сабақ тапсыру орындалса да, мерзімі өткен тапсырмалар қатарында тұр"
+  - "b@example.com биология 2-ай 1-апта теориялық сабақтың тестін аяқтауды басса, тест басталмады деп шығады"
+  - "c@example.com үй жұмысын орындап қойған, жаңартса орындалмаған деп тұр"
+verified: {date: "2026-12-10", juz40: "e126883778", juz40-front: "9b1c09478c"}

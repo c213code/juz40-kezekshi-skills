@@ -1,0 +1,5 @@
+text: a@example.com және b@example.com ағымын ауыстыру
+results: {}
+expect:
+  fallback: agent
+  reason: неоднозначный контакт

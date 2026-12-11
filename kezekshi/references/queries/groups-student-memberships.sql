@@ -10,7 +10,7 @@ with ids as (
     select gs.group_id from groups_students gs where gs.user_id = :student_id
     union
     select pr.group_id from progresses pr
-     where pr.student_id = :student_id and not pr.deleted and pr.group_id is not null
+     where pr.student_id = :student_id and pr.deleted is false and pr.group_id is not null
 )
 select s.id as stream_id, s.name as stream, sub.name_kz as subject, g.course_id,
        g.id as group_id, g.name as grp,
@@ -25,7 +25,7 @@ select s.id as stream_id, s.name as stream, sub.name_kz as subject, g.course_id,
        gs.excluded_from_group_time,
        case when gs.excluded_from_group_time is not null then coalesce(eb.username, 'система/ПФ') end as excluded_by,
        (select count(*) from progresses pr
-         where pr.student_id = :student_id and pr.group_id = g.id and not pr.deleted) as progress_rows
+         where pr.student_id = :student_id and pr.group_id = g.id and pr.deleted is false) as progress_rows
 from ids
 join groups g on g.id = ids.group_id
 join streams s on s.id = g.stream_id

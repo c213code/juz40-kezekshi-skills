@@ -1,0 +1,5 @@
+text: a@example.com ата-анаға апталық рейтинг бармады
+results:
+  student-by-contact: []
+expect:
+  outcome: 0

@@ -1,0 +1,28 @@
+text: +77000000002 балама 40% жеңілдік енгізіп бере аласыздар ма?
+results:
+  student-by-contact:
+  - id: p1
+    username: parent@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000002'
+    roles:
+    - PARENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  discounts-student-state:
+  - own_count: 0
+    own_percent: null
+    own_subject: null
+    hang_count: 0
+    hang_id: null
+    hang_username: null
+    hang_percent: null
+    hang_subject: null
+    hang_created_almaty: null
+    foreign_count: 0
+    all_percents: 10, 15, 20, 30, 40, 50
+expect:
+  outcome: 3

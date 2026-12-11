@@ -1,0 +1,33 @@
+text: b@example.com SMART тобындағы оқушыда платформа ашылмай тұр, загрузка болып тұрып қалады
+results:
+  student-by-contact:
+  - id: s1
+    username: b@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  platform-access-state:
+  - active_groups: 15
+    peers: 8400
+    peers_checked: 60
+    peers_active_2h: 0
+    peers_active_day_ago: 5
+    peers_active_24h: 21
+    app_version: 100.1.19
+    app_latest: 100.1.19
+    app_old: false
+    app_last_use: '2026-12-08T15:00:00'
+    web_browser: Chrome
+    web_last_use: '2026-12-01T10:00:00'
+    seen_last: '2026-12-08T15:00:00'
+    seen_type: Dart
+    seen_24h: false
+    app_recent: true
+expect:
+  outcome: 4

@@ -1,0 +1,26 @@
+text: a@example.com теориялық сабақ дедлайнға дейін қаралса да, кешікті деп шығып
+  тұр
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  lessons-progress-issues:
+  - lecture_no_finish: 5
+    lecture_fixable: 3
+    lecture_minitest_late: 1
+    late_lesson: Экожүйелер
+    retake_required: 0
+    retake_lesson: null
+    unfinished_tests: 0
+    unfinished_lesson: null
+expect:
+  outcome: 5

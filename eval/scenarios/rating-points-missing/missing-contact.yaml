@@ -1,0 +1,4 @@
+text: оқушы тапсырмаларды орындаған, бірақ рейтингте балдар шықпай тұр
+results: {}
+expect:
+  missing_contact: true

@@ -1,0 +1,38 @@
+text: parent_a@example.com осы ата-анада оферта қол қойылмай тұр, ЖСН-ді тексердік,
+  дұрыс дейді
+results:
+  student-by-contact:
+  - id: p1
+    username: parent_a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - PARENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  parents-offer-state:
+  - parent_linked: true
+    parent_login: parent_a@example.com
+    signed: false
+    signed_at: null
+    manual: null
+    signed_old: false
+    attempts_3d: 2
+    last_status: FAILED
+    last_code: null
+    last_at: '2026-12-10T04:20:00'
+    last_iin_valid: false
+    last_egov: true
+    iin_mismatch_3d: 0
+    sig_mismatch_3d: 0
+  parents-offer-failures:
+  - signed_parents: 120
+    failed_no_code_parents: 14
+    failed_with_code_parents: 3
+    codes: SIGNER_IIN_MISMATCH
+    last_signed_almaty: '2026-12-10T15:40:00'
+expect:
+  outcome: 5

@@ -1,0 +1,32 @@
+text: a@example.com оқушы төлем жасаған, бірақ өзінде ұзартылмапты, басқа оқушыға
+  төлеп қойған секілді
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: p1
+    created_at: '2026-09-01T10:00:00'
+  payments-by-contact:
+  - paid_at: '2026-11-28T12:03:00'
+    amount: 38500
+    kaspi_order: '368000001'
+    account: other@example.com
+    own: false
+    streams: SMART ҚАРАША БИОЛОГИЯ 11 СЫНЫП 2027
+    account_studies: false
+  - paid_at: '2026-10-27T09:00:00'
+    amount: 40000
+    kaspi_order: '367000002'
+    account: a@example.com
+    own: true
+    streams: SMART ҚАРАША БИОЛОГИЯ 11 СЫНЫП 2027
+    account_studies: true
+expect:
+  outcome: 2

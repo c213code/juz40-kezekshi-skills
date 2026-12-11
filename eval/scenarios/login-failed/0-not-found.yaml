@@ -1,0 +1,5 @@
+text: a@example.com платформаға кіре алмай тұр
+results:
+  accounts-by-contact-all: []
+expect:
+  outcome: 0

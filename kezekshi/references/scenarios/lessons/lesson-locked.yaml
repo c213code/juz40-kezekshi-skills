@@ -1,0 +1,75 @@
+id: lesson-locked
+title: "Урок или задание (ПС, квиз, ҮЖ) не открывается, висит замок"
+area: lessons
+signs:
+  - "барлық ТС көріп шықса да Quizizz ашылмай тұр"
+  - "теориялық сабақтарды көрсе де куиз ашылмай тұр"
+  - "үй жұмысы мен квиз ашылмай тұр"
+  - "осы аптаның сабақтары құлыппен жабылып қалды"
+  - "пс үшін 0 балл қойылып кеткен, қайта ашу керек"
+  - "ст ашылмай тұр"
+  - "осы тапсырма қашан қолжетімді болады"
+  - "урок не открывается, висит замок"
+  - "квиз закрыт, хотя все уроки пройдены"
+inputs:
+  contact: {from: text, kind: email_or_phone, required: true}
+steps:
+  - query: student-by-contact
+    as: student
+    params: {contact: input.contact}
+  - query: lessons-locks-state
+    as: lock
+    params: {student_id: student.id}
+outcomes:
+  - when: "rows(student) == 0"
+    answer: "Бұл пошта немесе нөмір бойынша аккаунт табылмады. Оқушы платформаға кіретін логинді жіберіңіз."
+    duty: "ничего, отправь ответ и жди логин"
+  - when: "rows(student) > 1"
+    answer: "Бұл байланысқа бірнеше аккаунт тіркелген. Оқушы кіретін поштаны жіберіңіз."
+    duty: "у контакта несколько аккаунтов: дождись почты, по которой ученик входит"
+  - when: "first(lock).active_groups == 0"
+    fallback: agent
+    duty: "у ученика нет живой группы: закрыт весь курс, это доступ — сценарий courses-not-visible"
+  - when: "first(lock).ps_zero == 1 and first(lock).ps_zero_deps == 0"
+    answer: "Оқушының «{lock.ps_zero_lesson}» практикалық сабағында 0 балл тұр, бұл түрдегі сабақты куратор өзі қайта аша алмайды. Сабақты қайта ашып береміз, кейін оқушы оны қайта өте алады."
+    duty: "ПС SUCCESS с баллом 0 (5-02). Если просили не открыть ПС заново — правку не жми (у ученика ещё замок недели: интерактивов {lock.gate_unfinished}, ТС {lock.theory_unfinished}). «Правка» удаляет эту строку прогресса (физически: мягкое удаление заблокирует новую попытку). Внимание: если этот ПС закрывал недельный замок, следующая неделя снова закроется. Потом evicting studentLessonAndProgressCache::{student.id}_<group_id>_<lesson_id>; ответы интерактива в prod-quiz Redis (evicting их не видит) — ученик продолжит с прежних; после дедлайна балл со штрафом"
+    risk: data
+    fix:
+      sql: |
+        BEGIN;
+        DELETE FROM progresses
+         WHERE id = :progress_id AND student_id = :student_id
+           AND status = 'SUCCESS' AND score = 0 AND NOT deleted
+           AND lesson_id IN (SELECT l.id FROM lessons l WHERE l.lesson_type = 'INTERACTIVE')
+           AND NOT EXISTS (SELECT 1 FROM comments c WHERE c.progress_id = progresses.id)
+           AND NOT EXISTS (SELECT 1 FROM student_works w WHERE w.progress_id = progresses.id)
+           AND NOT EXISTS (SELECT 1 FROM progresses_submissions s WHERE s.progress_id = progresses.id)
+           AND NOT EXISTS (SELECT 1 FROM progresses_viewed_materials v WHERE v.progress_id = progresses.id);
+        COMMIT;
+      params: {progress_id: lock.ps_zero_id, student_id: student.id}
+      tables: [progresses]
+      precheck: lessons-locks-state
+      expected_rows: "1"
+      verify: lessons-locks-state
+  - when: "first(lock).ps_zero > 0"
+    answer: "Оқушыда 0 балл тұрған {lock.ps_zero} практикалық сабақ бар, бұл түрдегі сабақты куратор өзі қайта аша алмайды. Қайсысын қайта ашу керек екенін (пәні, ай-аптасы) жазыңыз, ашып береміз."
+    duty: "несколько ПС с 0 или у строки есть зависимые записи (комментарии, работы, файлы): кнопкой нельзя, разбор по 5-02 вручную, с бэкапом строки. Если просили не про ПС с 0 — замок недели: интерактивов {lock.gate_unfinished}, ТС {lock.theory_unfinished}"
+    risk: data
+  - when: "first(lock).gate_unfinished > 0"
+    answer: "«{lock.gate_course}» курсында өткен аптаның практикалық сабағы (мысалы, «{lock.gate_lesson}») аяқталмағандықтан, осы аптаның сабақтары жабық. Аяқтаса не куратор баға қойса ашылады, әйтпесе {lock.gate_unlock|almaty}-да ашылады."
+    duty: "недельный замок интерактивного видео (DV-9755, 5-09): сбоя нет. Незавершённых интерактивов прошлой недели {lock.gate_unfinished}. После завершения список уроков может обновиться не сразу (кеш недели до 2 ч). Если все SUCCESS, а замок есть — кураторский или персональный интерактив (запрос их не видит), Kibana interactive_video_week_locked"
+  - when: "first(lock).theory_unfinished > 0"
+    answer: "«{lock.theory_course}» курсында осы аптаның {lock.theory_unfinished} теориялық сабағы өтілмеген, барлығы өтілгенде ҮЖ, квиз сияқты тапсырмалар ашылады. Басқа сабақ туралы болса, пәні мен ай-аптасын жазыңыз."
+    duty: "замок теории недели (weekly_theory_gate, 5-08): сбоя нет; в середине недели это обычное состояние, не обязательно причина жалобы. Если куратор говорит, что все ТС пройдены, — проверь группу прогресса (group_id) и кеш списка уроков: studentMonthWeekLessonsCache::{student.id}_<group_id>_<month>_<week>, studentAllLessonsCache::{student.id}_<group_id> — по точному ключу, не в цикле"
+  - when: "first(lock).next_start != None"
+    answer: "«{lock.next_course}» курсында «{lock.next_theme}» тақырыбы {lock.next_start|almaty}-да ашылады, оған дейін оның сабақтары жабық. Басқа сабақ туралы болса, пәні мен ай-аптасын жазыңыз."
+    duty: "тема ещё не началась (themes.start_time, 5-19): дату меняет методист в курсе или куратор для группы; если жалоба про другой урок — 5-10 (скрин и устройство, логи)"
+  - when: otherwise
+    fallback: agent
+    duty: "замков нет: СТ без запросов в логах (5-10), кеш списка уроков (5-08), кураторская дата темы, оплата месяца (courses-not-visible)"
+examples:
+  - "a@example.com барлық ТС көріп шықса да Quizizz ашылмай тұр, мс 3 ай 3 апта"
+  - "+77000000001 осы аптаның сабақтары құлыппен жабылып қалды"
+  - "b@example.com қазақстан тарихы 3-ай 3-апта пс үшін 0 балл қойылып кеткен, қайта ашу керек"
+  - "c@example.com математикалық сауаттылық 1 ай 1 апта үй жұмысы ашылмай тұр"
+verified: {date: "2026-12-10", juz40: "e126883778", juz40-front: "9b1c09478c"}

@@ -1,0 +1,131 @@
+id: streak-restore
+title: Восстановить или выставить серию (жұлдызша) ученика
+area: streak
+signs:
+  - "оқушының жұлдызшасын жағып бересіздер ме, куратор жаға алмапты"
+  - "жұлдызша өшіп қалған, қалпына келтіру қажет"
+  - "жұлдызшасын восстановить ету керек"
+  - "куратор қалпына келтірейін десе батырма шықпай тұр"
+  - "алдында қалпына келтірген соң қайта өшіп қалған"
+  - "Бұл үзіліс бұрын қалпына келтірілген"
+  - "жұлдызша санын 8-ден 12-ге арттыра аласыздар ма"
+  - "14 жұлдыз жануы қажет"
+  - "31 күндік оты болған екен, жағып жібере аламыз ба"
+  - "тапсырмаларды жасаса да, жұлдызы жанбай тұр"
+  - "восстановить серию ученика"
+  - "почему сбросилась серия"
+inputs:
+  contact: {from: text, kind: email_or_phone, required: true}
+steps:
+  - query: student-by-contact
+    as: student
+    params: {contact: input.contact}
+  - query: streak-last-break
+    as: sb
+    params: {student_id: student.id}
+  - query: streak-restore-plan
+    as: plan
+    params: {student_id: student.id}
+outcomes:
+  - when: "rows(student) == 0"
+    answer: "Бұл пошта немесе нөмір бойынша аккаунт табылмады. Оқушы платформаға кіретін логинді жіберіңіз."
+    duty: "ничего, отправь ответ и жди логин"
+  - when: "rows(student) > 1"
+    answer: "Бұл байланысқа бірнеше аккаунт тіркелген. Оқушы кіретін поштаны жіберіңіз."
+    duty: "у контакта несколько аккаунтов: дождись почты, по которой ученик входит"
+  - when: "'PARENT' in first(student).roles"
+    answer: "Бұл байланыс ата-ананың аккаунтына тіркелген, жұлдыз оқушының өз аккаунтында есептеледі. Оқушының поштасын не нөмірін жіберіңіз."
+    duty: "контакт родителя: найди ученика (users.parent_id = {student.id}) и проверь этим же сценарием по его почте"
+  - when: "first(sb).current_streak == None"
+    fallback: agent
+    duty: "строки student_streaks нет: серия ученику не считалась (нет курса со звездой или ни одного расчёта дня); журнал — streak-days, разбор по 9-01"
+  - when: "first(sb).can_waive_reason == 'ALREADY_WAIVED' and first(sb).gap_unwaived_days > 0 and first(plan).tail_ok == True and first(plan).head_uncovered == 0 and first(plan).chain_if_waived == first(plan).restore_to and first(plan).live_after_waive == True"
+    answer: "Бұл белгілі ақау: бұрын қалпына келтірілген үзіліске жаңа өткізіп алған күн жалғасып, батырма бұғатталған. Жұлдызды {plan.restore_to} күнге өзіміз қалпына келтіреміз."
+    duty: "склейка (9-04, исход 3): к прощённым дням обрыва примкнули непрощённые {plan.unwaived_from|date}–{plan.gap_to|date}, у куратора «Бұл үзіліс бұрын қалпына келтірілген». «Правка» прощает их записью журнала от имени дежурного, который нажимает кнопку (waived_by = его аккаунт, PLATFORM_ERROR; прежний прощавший — {plan.waived_by}) и ставит серию {plan.restore_to} (сейчас {plan.cur_streak}); кеш не сбрасывать — LiveStreakReader читает базу; ответ после"
+    risk: data
+    fix:
+      sql: |
+        BEGIN;
+        INSERT INTO student_streak_waivers (id, created_at, updated_at, deleted, version, student_id, waived_by,
+               waived_from, waived_to, waive_reason, waive_comment, streak_restored_to, waived_at)
+        SELECT gen_random_uuid(), now() at time zone 'utc', now() at time zone 'utc', false, 0,
+               cast(:student_id as uuid), cast(:duty_user_id as uuid), cast(:unwaived_from as date), cast(:gap_to as date),
+               'PLATFORM_ERROR', 'Техподдержка: склейка с прощённым обрывом', cast(:streak_before as integer),
+               now() at time zone 'utc'
+         WHERE NOT EXISTS (SELECT 1 FROM student_streak_waivers w
+                            WHERE w.student_id = cast(:student_id as uuid) AND NOT w.deleted
+                              AND w.waived_from = cast(:unwaived_from as date) AND w.waived_to = cast(:gap_to as date))
+           AND NOT EXISTS (SELECT 1 FROM student_streak_days d
+                            WHERE d.student_id = cast(:student_id as uuid) AND NOT d.deleted
+                              AND d.date BETWEEN cast(:unwaived_from as date) AND cast(:gap_to as date)
+                              AND (d.status <> 'MISSED' OR d.break_waived));
+        UPDATE student_streak_days SET break_waived = true, updated_at = now() at time zone 'utc', version = version + 1
+         WHERE student_id = cast(:student_id as uuid) AND NOT deleted AND status = 'MISSED' AND NOT break_waived
+           AND date BETWEEN cast(:unwaived_from as date) AND cast(:gap_to as date);
+        UPDATE student_streaks SET current_streak = cast(:restore_to as integer),
+               longest_streak = greatest(longest_streak, cast(:restore_to as integer)),
+               streak_zero_reason = NULL, updated_at = now() at time zone 'utc', version = version + 1
+         WHERE student_id = cast(:student_id as uuid) AND NOT deleted
+           AND current_streak = cast(:cur_streak as integer) AND current_streak < cast(:restore_to as integer);
+        COMMIT;
+      params: {student_id: student.id, duty_user_id: executor.user_id, unwaived_from: plan.unwaived_from, gap_to: plan.gap_to, streak_before: plan.streak_before, restore_to: plan.restore_to, cur_streak: plan.cur_streak}
+      tables: [student_streak_waivers, student_streak_days, student_streaks]
+      precheck: streak-restore-plan
+      expected_rows: "first(plan).total"
+      verify: streak-last-break
+  - when: "first(sb).can_waive_reason == 'ALREADY_WAIVED' and first(sb).gap_unwaived_days == 0 and first(sb).current_streak < first(sb).restore_to and first(plan).head_uncovered == 0 and first(plan).chain_if_waived == first(plan).restore_to and first(plan).live_after_waive == True"
+    answer: "Үзіліс бұрын қалпына келтірілген, бірақ жұлдыз толық қайтпаған. Оны {plan.restore_to} күнге өзіміз түзетеміз."
+    duty: "обрыв прощён, а счётчик меньше цепочки — чаще всего прощение до 05.11 (DV-9386) (9-04, исход 4): «Правка» ставит серию {plan.restore_to} вместо {plan.cur_streak}, дни и журнал не трогает; ответ после"
+    risk: data
+    fix:
+      sql: |
+        BEGIN;
+        UPDATE student_streaks SET current_streak = cast(:restore_to as integer),
+               longest_streak = greatest(longest_streak, cast(:restore_to as integer)),
+               streak_zero_reason = NULL, updated_at = now() at time zone 'utc', version = version + 1
+         WHERE student_id = cast(:student_id as uuid) AND NOT deleted
+           AND current_streak = cast(:cur_streak as integer) AND current_streak < cast(:restore_to as integer);
+        COMMIT;
+      params: {student_id: student.id, restore_to: plan.restore_to, cur_streak: plan.cur_streak}
+      tables: [student_streaks]
+      precheck: streak-restore-plan
+      expected_rows: "first(plan).streak_rows"
+      verify: streak-last-break
+  - when: "first(sb).can_waive_reason == 'ALREADY_WAIVED' and first(sb).gap_unwaived_days == 0 and first(plan).back_stop_recent == True and first(plan).head_uncovered == 0 and first(plan).counter_live == True"
+    answer: "Соңғы үзіліс бұрын қалпына келтірілген, қазір жұлдыз {sb.current_streak} күн. Одан бұрынғы {plan.back_stop_date|date} күнгі үзілісті батырма қайтармайды, оны да қайтару керек болса, себебін жазыңыз."
+    duty: "последний обрыв прощён, счётчик верный; раньше есть непрощённый обрыв (закончился {plan.back_stop_date|date}), кнопка его не простит. Вернуть — только при уважительной причине, вручную по 9-04 «Правка» (дни раннего обрыва, v_by — аккаунт дежурного, который выполняет правку)"
+    risk: data
+  - when: "first(sb).can_waive_reason == 'ALREADY_WAIVED' and first(sb).gap_unwaived_days == 0 and first(sb).current_streak == first(sb).restore_to and first(plan).head_uncovered == 0 and first(plan).counter_live == True"
+    answer: "Үзіліс бұрын қалпына келтірілген, қазір жұлдыз {sb.current_streak} күн, бұл дұрыс сан. Қалпына келтірілген күндер жұлдызға қосылмайды."
+    duty: "серия верная (9-04, исход 5): прощённые дни серию не увеличивают; если просили больше — разница и есть прощённые дни"
+  - when: "first(sb).can_waive_reason == 'OUT_OF_WINDOW'"
+    answer: "Соңғы үзіліс {sb.gap_to|date} күні аяқталған, содан бері 14 күннен көп өтті, мұндай үзілісті жүйе қалпына келтірмейді."
+    duty: "обрыв закончился больше 14 дней назад (9-04, исход 2): исключение только с согласия руководителя кураторов, тогда вручную по 9-04 «Правка» с днями этого обрыва"
+  - when: "first(sb).can_waive_reason == 'NO_BREAK' and first(plan).counter_live == True and first(sb).today_closed == False"
+    answer: "Оқушының жұлдызында үзіліс жоқ, қазір ол {sb.current_streak} күн. Бүгінгі күн норма орындалғанда жабылады, оған түн ортасына дейін уақыт бар."
+    duty: "обрыва нет; жалоба про сегодня — норма дня в streak-days (goal_*), разбор по 9-01. Долг уроков с дедлайном до входа в группу в норму больше не входит (DV-9582)"
+  - when: "first(sb).can_waive_reason == 'NO_BREAK' and first(plan).counter_live == True and first(sb).today_closed == True"
+    answer: "Оқушының жұлдызында үзіліс жоқ, қазір ол {sb.current_streak} күн, бүгінгі күн де жабылған."
+    duty: "обрыва нет, сегодняшний день уже закрыт; если ждали больше — разница в прощённых днях или в дне, закрытом после ночного расчёта; журнал — streak-days, разбор по 9-01"
+  - when: "first(sb).can_waive_reason == None and first(sb).streak_before == 0 and first(sb).current_streak >= first(sb).restore_to and first(plan).counter_live == True"
+    answer: "{sb.gap_from|date} күні норма орындалмаған, бірақ оған дейін жұлдыз жанбаған, сондықтан қалпына келтіретін ештеңе жоқ. Қазір жұлдыз {sb.current_streak} күн."
+    duty: "до обрыва закрытых дней нет (начало журнала): кнопка ничего не прибавит, restore_to = {sb.restore_to}"
+  - when: "first(sb).can_waive_reason == None and first(plan).back_stop_recent == True"
+    answer: "Куратор топтағы оқушыны ашып, «Жұлдыз» бөлімінде «Жұлдызды қалпына келтіру» батырмасын бассын, ол соңғы үзілісті ғана жабады. Одан бұрынғы {plan.back_stop_date|date} күнгі үзілісті қайтару керек болса, себебін жазыңыз."
+    duty: "два обрыва (9-04, исход 6): кнопка простит последний и вернёт {sb.restore_to}; ранний (закончился {plan.back_stop_date|date}) — только вручную по 9-04 «Правка» после кнопки и при уважительной причине"
+    risk: data
+  - when: "first(sb).can_waive_reason == None and first(sb).streak_before > 0 and first(sb).current_streak < first(sb).restore_to and first(plan).live_after_waive == True"
+    answer: "{sb.gap_from|date} күні норма орындалмай, жұлдыз сөнген. Себебі орынды болса, куратор топтағы оқушыны ашып, «Жұлдыз» бөлімінде «Жұлдызды қалпына келтіру» батырмасымен жұлдызды {sb.restore_to} күнге қайтара алады."
+    duty: "кнопка доступна (9-04, исход 7): вкладку «Жұлдыз» видит только CURATOR в своей группе, ADMIN и завучу эндпоинт отвечает 403; ошибка на кнопке — перезапусти сценарий (ученик мог закрыть день)"
+  - when: "first(plan).counter_live == False"
+    fallback: agent
+    duty: "на экране 0, а в student_streaks {plan.cur_streak}: после последнего закрытого дня (last_closed_date) есть дни без записи в журнале прощений (ночной расчёт их не свёл или это пропуск) — LiveStreakReader показывает 0 ученику и куратору, следующий закрытый день начнёт серию с 1. Кнопка прощает только MISSED-дни последнего обрыва; журнал — streak-days, разбор по 9-04"
+  - when: otherwise
+    fallback: agent
+    duty: "не по сценарию (склейка нестандартная; прощённые дни без записи журнала; цепочка после обрыва не доходит до сегодня — chain_if_waived ≠ restore_to в streak-restore-plan; после прощения экран останется 0 — live_after_waive = false, между last_closed_date и сегодня есть дни вне обрыва и журнала; счётчик больше цепочки; нет дней в журнале): разбор по 9-04"
+examples:
+  - "a@example.com оқушының жұлдызшасын жағып бересіздер ме, куратор жаға алмапты"
+  - "+77000000001 жұлдызша өшіп қалған, кураторлары қоса алмапты"
+  - "b@example.com куратор қалпына келтірейін десе батырма шықпай тұр, алдында қалпына келтірген соң қайта өшіп қалған"
+  - "c@example.com жұлдызша санын 8-ден 12-ге арттыра аласыздар ма"
+verified: {date: "2026-12-10", juz40: "d1586c935c", juz40-front: "f4de6eca77"}

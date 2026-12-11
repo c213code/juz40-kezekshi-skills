@@ -1,0 +1,4 @@
+text: осы оқушыға 5% жеңілдік керек, тек 1 айға
+results: {}
+expect:
+  missing_contact: true

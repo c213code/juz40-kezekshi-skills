@@ -1,0 +1,78 @@
+id: discount-change
+title: Добавить, изменить или убрать скидку ученику
+area: payments
+signs:
+  - "жеңілдік енгізіп бере аласыздар ма"
+  - "осы оқушыға 20% жеңілдік енгізілмей тұр"
+  - "барлық пәнге жеңілдік бар деп шығады, бірақ жеңілдіктері жоқ"
+  - "жеңілдігін өшіріп бересіздер ме"
+  - "жеңілдікті алып тастай аласыздар ма, бізден алынбайды"
+  - "жеңілдікті 20 пайыз етіп өзгерту керек, бізде шықпай тұр"
+  - "5% жеңілдік керек, тек 1 айға"
+  - "добавить скидку ученику"
+  - "убрать скидку у ученика"
+  - "изменить процент скидки"
+inputs:
+  contact: {from: text, kind: email_or_phone, required: true}
+steps:
+  - query: student-by-contact
+    as: student
+    params: {contact: input.contact}
+  - query: discounts-student-state
+    as: disc
+    params: {contact: input.contact}
+outcomes:
+  - when: "rows(student) == 0 and first(disc).hang_count == 0 and first(disc).foreign_count == 0"
+    answer: "Бұл пошта немесе нөмір бойынша аккаунт та, жеңілдік те табылмады. Оқушы платформаға кіретін логинді жіберіңіз."
+    duty: "ничего, отправь ответ и жди логин (часто опечатка в почте)"
+    risk: money
+  - when: "rows(student) > 1"
+    answer: "Бұл байланысқа бірнеше аккаунт тіркелген. Жеңілдік қай аккаунтқа керек екенін, оқушы кіретін поштаны жіберіңіз."
+    duty: "у контакта несколько аккаунтов: скидки проверяются по почте и телефону аккаунта, дождись почты, по которой ученик входит"
+    risk: money
+  - when: "rows(student) == 0"
+    fallback: agent
+    duty: "аккаунта с этим контактом нет, но на контакт записаны скидки (без аккаунта {disc.hang_count}, у другого аккаунта {disc.foreign_count}): при регистрации сами не привяжутся; снять или перенести — вручную по 2-02 после решения менеджера"
+  - when: "'PARENT' in first(student).roles"
+    answer: "Бұл байланыс ата-ананың аккаунтына тіркелген, жеңілдік оқушының аккаунтына беріледі. Оқушының поштасын не нөмірін жіберіңіз."
+    duty: "контакт родителя: найди ученика (users.parent_id = {student.id}) и проверь этим же сценарием по его почте"
+    risk: money
+  - when: "first(disc).foreign_count > 0"
+    fallback: agent
+    duty: "на почту или телефон ученика записано {disc.foreign_count} скидок другого аккаунта (остались после смены контакта): они блокируют добавление и могут попасть в цену; чьи они — разбор по 2-02, без менеджера не снимать"
+  - when: "first(disc).hang_count > 1"
+    fallback: agent
+    duty: "{disc.hang_count} висящих скидок (student_id пуст) на почте или телефоне ученика: в профиле не видны, цена их учитывает; снимать по одной вручную по 2-02 после подтверждения менеджера"
+  - when: "first(disc).hang_count == 1"
+    answer: "Оқушының нөміріне не поштасына {disc.hang_created_almaty|date} енгізілген {disc.hang_percent}% жеңілдік ({disc.hang_subject}) профильде көрінбей тұр, жаңа жеңілдік қосуға сол кедергі болуы мүмкін. Оны өшіреміз бе?"
+    duty: "висящая скидка на {disc.hang_username} без student_id: в «Жеңілдіктер» её нет, удалить из админки нельзя, цена её учитывает, вторую такого же вида (на все предметы или тот же предмет) не даст поставить. «Правка» (мягкое удаление) — только после «да» менеджера; потом ответ «өшірілді»: новую до 10% менеджер ставит сам, выше — ADMIN"
+    risk: data
+    fix:
+      sql: |
+        BEGIN;
+        UPDATE discount_user_details SET deleted = true, updated_at = now() at time zone 'utc', version = version + 1
+         WHERE id = :dud_id AND student_id IS NULL AND NOT deleted AND username = :dud_username;
+        COMMIT;
+      params: {dud_id: disc.hang_id, dud_username: disc.hang_username, contact: input.contact}
+      tables: [discount_user_details]
+      precheck: discounts-student-state
+      expected_rows: "first(disc).hang_count"
+      verify: discounts-student-state
+  - when: "first(disc).own_count > 0"
+    answer: "Оқушының «Жеңілдіктер» бөлімінде {disc.own_count} жеңілдік бар, соңғы қосылғаны — {disc.own_percent}% ({disc.own_subject}). Сұраған өзгерісті әкімші енгізеді, кейін сол бөлімнен тексеріңіз."
+    duty: "ADMIN, ученик {student.id}. Убрать: в профиле ученика кнопки удаления нет — DELETE /v1/users/{student.id}/discounts/<id> (запись удаляется физически). Сменить процент: карандаш в профиле падает «… жеңілдік бар» (editDiscountForUser проверяет конфликт со старой записью) — PUT /v1/admin/discounts/discount-user-details/<id> с новым discountId или удалить и добавить. Проценты «на все предметы»: {disc.all_percents}"
+    risk: money
+  - when: "first(disc).own_count == 0"
+    answer: "Оқушыда қазір жеңілдік жоқ, жүйеде барлық пәнге {disc.all_percents}% жеңілдіктері бар. 10%-ға дейінгісін менеджер «Жеңілдікті қолдану» арқылы өзі қоса алады, одан жоғарысын әкімші қосады."
+    duty: "скидок нет ни в профиле, ни на почте или телефоне. Больше 10% — ADMIN: профиль ученика → «Жеңілдіктер» → добавить (POST /v1/users/{student.id}/discounts); процента нет в списке — такой скидки нет, ответ как есть"
+    risk: money
+  - when: otherwise
+    fallback: agent
+    duty: "не по сценарию: разбор по 2-02"
+examples:
+  - "a@example.com 40% жеңілдік енгізіп бере аласыздар ма?"
+  - "+77000000001 осы оқушыға 20% жеңілдік енгізіп бере аласыздар ма, енгізілмей тұр"
+  - "b@example.com жеңілдігін өшіріп бере аласыздар ма?"
+  - "c@example.com жеңілдікті 20 пайыз етіп өзгерту керек еді, бізде шықпай тұр"
+  - "d@example.com осы оқушыға 5% жеңілдік керек, тек 1 айға"
+verified: {date: "2026-12-10", juz40: "d1586c935c", juz40-front: "f4de6eca77"}

@@ -1,0 +1,40 @@
+text: +77000000001 курстар шықпай тұр
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  - id: s2
+    username: b@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  groups-cabinet-visibility:
+  - stream_id: st1
+    stream: Биология SMART ҚАЗАН
+    is_course_finished: false
+    in_group_now: true
+    cabinet_link: true
+    money: 25000
+    link_candidates: 1
+    link_payment_id: ph1
+    paid_through: '2026-12-31T19:00:00'
+    next_paid_from: null
+    mismatch_windows: 0
+    problem: 8_ok
+expect:
+  outcome: 1

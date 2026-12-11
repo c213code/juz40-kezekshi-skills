@@ -1,0 +1,4 @@
+text: оқушыда платформа ашылмай тұр, интернеті істеп тұр
+results: {}
+expect:
+  missing_contact: true

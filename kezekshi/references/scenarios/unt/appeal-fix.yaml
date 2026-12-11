@@ -1,0 +1,67 @@
+id: appeal-fix
+title: "Апелляцию по ҰБТ ошибочно отклонили или ответили не тем текстом — вернуть методисту"
+area: unt
+signs:
+  - "апп қабылданбайды деп басылып кетті"
+  - "астындағы жазуды өзгертіп, қабылданды деп қайта басу керек"
+  - "қабылдамау батырмасы басылып кетіпті, қайтарып беріңіздерші"
+  - "оқушыға қайта жауап беру керек, басқа текст жазылып кетіпті"
+  - "апелляцияға жауап беру барысында қабылдамау басылып кетті"
+  - "апелляцияны қайта жауап бере алатындай артқа қайтару"
+  - "апелляция ошибочно отклонена"
+  - "вернуть апелляцию методисту"
+inputs:
+  contact: {from: text, kind: email_or_phone, required: true}
+steps:
+  - query: student-by-contact
+    as: student
+    params: {contact: input.contact}
+  - query: unt-appeal-last-review
+    as: appeal
+    params: {student_id: student.id}
+outcomes:
+  - when: "rows(student) == 0"
+    answer: "Бұл пошта немесе нөмір бойынша аккаунт табылмады. Апелляция жіберген оқушының платформадағы логинін жіберіңіз."
+    duty: "ничего, отправь ответ и жди логин; если в заявке есть ссылка …/methodist/appeals?…&appealId=<id> — апелляцию можно найти по id (unt_appeals.id), ученик — её student_id"
+  - when: "rows(student) > 1"
+    answer: "Бұл байланысқа бірнеше аккаунт тіркелген. Апелляция жіберген оқушының платформаға кіретін поштасын жіберіңіз."
+    duty: "у контакта несколько аккаунтов: дождись почты ученика"
+  - when: "first(appeal).appeals_total == 0"
+    answer: "Бұл оқушының ҰБТ сынақтары бойынша бірде-бір апелляциясы жоқ. Апелляция жіберген оқушының поштасын тексеріп жіберіңіз."
+    duty: "у ученика нет живых апелляций (unt_appeals): чаще всего прислали контакт другого ученика или родителя; по ссылке с appealId найди апелляцию по id"
+  - when: "first(appeal).last_status == None"
+    answer: "Оқушының {appeal.new_count} апелляциясы әлі қаралмаған, «Жаңа» күйінде тұр. Әдіскер ашып, өзі жауап бере алады."
+    duty: "ответов методиста ещё не было: форма ответа открыта (methodist-appeal-modal показывает её только при NEW), правка не нужна"
+  - when: "first(appeal).last_result_deleted == True"
+    fallback: agent
+    duty: "результат ҰБТ последней отвеченной апелляции удалён: возвращать апелляцию нельзя, пока не решён результат (6-03, 6-23)"
+  - when: "first(appeal).reviewed_days_ago > 7 and first(appeal).new_count > 0"
+    answer: "Оқушының соңғы 7 күнде қаралған апелляциясы жоқ, {appeal.new_count} апелляциясы «Жаңа» күйінде тұр. Әдіскер оларға өзі жауап бере алады."
+    duty: "последний ответ методиста старше недели ({appeal.last_reviewed_almaty|date}); если просят вернуть именно старую — найди её по тесту в unt-student-appeals и действуй по 6-01 вручную"
+  - when: "first(appeal).reviewed_days_ago > 7"
+    answer: "Оқушының соңғы апелляциясына {appeal.last_reviewed_almaty|date} жауап берілген, одан кейін жауап болмаған. Қай апелляция екенін, тест атауы мен сұрақ нөмірін жіберіңіз."
+    duty: "свежих ответов нет: дождись теста и номера вопроса, апелляцию найди в unt-student-appeals, дальше 6-01 вручную"
+  - when: "first(appeal).last_status == 'REJECTED' and first(appeal).batch_size > 1"
+    answer: "Бұл сұрақ бойынша {appeal.batch_size} оқушының апелляциясы бір мезетте қабылданбаған. Бәрін «Жаңа» күйіне қайтару керек пе, әлде осы оқушыныкін ғана ма?"
+    duty: "один ответ методиста закрыл {appeal.batch_size} апелляций вопроса {appeal.last_question_id} (reviewAppeals ставит всем один reviewed_at). После ответа автора: SQL 6-01 — status NEW, review_* и reviewer_* обнулить, version + 1, по id и WHERE status = 'REJECTED', проверка числа строк; unt_appeals нет в write-tables.txt, кнопки «Правка» нет. Методист потом жмёт «Қабылдау» сам"
+    risk: data
+  - when: "first(appeal).last_status == 'REJECTED'"
+    answer: "Оқушының «{appeal.last_unt_name}» бойынша {appeal.last_reviewed_almaty|date} қабылданбаған апелляциясы «Жаңа» күйіне қайтарылды. Әдіскер оны ашып, қайта жауап берсін, «Қабылдау» басылса, балл өзі қайта есептеледі."
+    duty: "сначала SQL 6-01 по апелляции {appeal.last_appeal_id}: status NEW, review_text, review_photo_file_id, reviewed_at, reviewer_id, reviewer_role = null, version + 1, WHERE id и status = 'REJECTED' и not deleted, ровно 1 строка; кеш не трогать. unt_appeals нет в write-tables.txt — кнопки нет, правка вручную; ответ только после неё. По этому вопросу другим одобрено {appeal.same_question_approved}, отклонено {appeal.same_question_rejected}"
+    risk: data
+  - when: "first(appeal).last_status == 'APPROVED' and first(appeal).batch_size > 1"
+    fallback: agent
+    duty: "один ответ «Қабылдау» на {appeal.batch_size} апелляций вопроса {appeal.last_question_id}: баллы уже пересчитаны у всех. Только текст — 6-01 исход 3 по каждой; отменить принятие — откат баллов разработчиком (6-01 исход 4)"
+    risk: data
+  - when: "first(appeal).last_status == 'APPROVED'"
+    answer: "Оқушының «{appeal.last_unt_name}» бойынша апелляциясы {appeal.last_reviewed_almaty|date} қабылданған, балы қайта есептелген. Тек жауап мәтінін өзгерту керек пе, әлде апелляцияны қабылдамау керек пе?"
+    duty: "апелляция {appeal.last_appeal_id} уже APPROVED. Только текст — SQL 6-01 в NEW (вручную, unt_appeals нет в write-tables.txt), методист отвечает снова «Қабылдау»: при максимальном балле вопроса пересчёта нет. Отклонить принятую — балл уже поднят, откат в question_passing_dtos и score делает разработчик (6-01 исход 4)"
+    risk: data
+  - when: otherwise
+    fallback: agent
+    duty: "не по сценарию: разбор по 6-01, список — unt-student-appeals"
+examples:
+  - "a@example.com апп қабылданбайды деп басылып кетті, қабылданды деп қайта басу керек"
+  - "+77000000001 қабылдамау батырмасы басылып кетіпті, қайтарып беріңіздерші"
+  - "b@example.com оқушыға қайта жауап беру керек, басқа текст жазылып кетіпті"
+verified: {date: "2026-12-12", juz40: "4c0fc6803a", juz40-front: "f4de6eca77"}

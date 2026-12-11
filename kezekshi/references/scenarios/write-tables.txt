@@ -1,0 +1,27 @@
+# Таблицы, которые сценарий может менять через fix.tables.
+# Одна таблица в строке; строки с # и пустые пропускаются.
+# Список утвердил владелец 11.12.2026 («все кандидаты»).
+
+# Уже используются правками сценариев
+users
+discount_user_details
+payment_histories
+notification_delivery_whitelist
+progresses
+payment_histories_streams
+student_streaks
+student_streak_days
+student_streak_waivers
+
+# Кандидаты из плейбуков, пока без правок в сценариях
+payment_allocations
+student_group_monthly_payments
+student_credits
+groups
+groups_students
+lessons
+quiz_questions
+survey_processes
+groups_practical_lesson_teachers
+headteachers_subjects
+google_meet_organizer_emails

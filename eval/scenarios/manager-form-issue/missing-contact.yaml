@@ -1,0 +1,4 @@
+text: смарт пен джуниор бірге алынбайды деп шығып тұр
+results: {}
+expect:
+  missing_contact: true

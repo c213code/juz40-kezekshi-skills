@@ -1,0 +1,29 @@
+text: a@example.com админ аккаунтқа кіре алмай жатыр, қолданушыларда шықпай тұр
+results:
+  accounts-by-contact-all:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - ADMIN
+    - CURATOR
+    deleted: true
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-11-16T10:00:00'
+  accounts-staff-state:
+  - deleted: true
+    has_password: true
+    created_at: '2026-11-16T10:00:00'
+    created_almaty: '2026-11-16T15:00:00'
+    roles_kk: Админ, Куратор
+    is_admin: true
+    is_student: false
+    is_staff: true
+    is_head_teacher: false
+    subjects: 0
+    curator_groups: 2
+expect:
+  outcome: 3

@@ -1,0 +1,5 @@
+text: a@example.com зерттеу тобына қосылып кетіпті
+results:
+  student-by-contact: []
+expect:
+  outcome: 0
