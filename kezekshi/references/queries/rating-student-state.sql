@@ -8,11 +8,13 @@
 --     с месяцем и неделей 1–4, PRACTICAL — только с встречей этой группы, попытка в живой группе ученика;
 --   nonrating_30d — из graded_30d уроки без «Рейтингке қосу» (их балл в рейтинг не идёт; часто так задумано,
 --     например лекции без рейтинга);
---   odd_nonrating_30d, odd_lesson — из них опубликованные уроки курса, где у уроков того же типа «Рейтингке қосу»
---     стоит хотя бы у половины: похоже, флаг забыли (решает методист), и пример — последний сданный;
+--   odd_nonrating_30d, odd_lesson — из них опубликованные уроки, чья серия в курсе (то же название без цифр,
+--     тот же тип, хотя бы 3 других опубликованных урока) отмечена «Рейтингке қосу» не меньше чем на 80 %:
+--     возможно, флаг забыли. Серии ҚОСЫМША, ҚАТЕМЕН ЖҰМЫС, ҰБТ ПРАКТИКАСЫ, ЖҰПТЫҚ исключены — там смесь
+--     с флагом и без него задумана (прод 12.12). Только подсказка дежурному, решает методист; пример — последний;
 --   other_group_30d — рейтинговые уроки, чья попытка записана не в живую группу ученика (старая группа после
 --     перевода): рейтинг группы берёт только попытки с её group_id;
---   missed_months, late_course, late_joined_almaty — у живого участия без перевода из другой группы того же курса
+--   missed_months, late_course, late_subject (предмет, name_kz), late_joined_almaty — у живого участия без перевода из другой группы того же курса
 --     (с наибольшим числом пропущенных месяцев): сколько месяцев курса с темами закончилось (начался следующий
 --     месяц) до входа ученика в группу — в них рейтинг пишет «Қосылмаған»; курс и дата входа;
 --   transferred_missed — живых участий после перевода из другой группы курса, где до входа были такие месяцы
@@ -76,10 +78,14 @@ odd as (
     select g.lesson_id, g.name, g.done_at
       from graded g
      where not g.is_rating and g.is_published and g.theme_course_id is not null
-       and (select avg(case when coalesce(l.is_rating, false) then 1.0 else 0 end)
+       and upper(g.name) not like '%ҚОСЫМША%' and upper(g.name) not like '%ҚАТЕМЕН ЖҰМЫС%'
+       and upper(g.name) not like '%ҰБТ ПРАКТИКАСЫ%' and upper(g.name) not like '%ЖҰПТЫҚ%'
+       and (select count(*) >= 3 and avg(case when coalesce(l.is_rating, false) then 1.0 else 0 end) >= 0.8
               from themes t
               join lessons l on l.theme_id = t.id and not l.deleted and l.is_published
-             where t.course_id = g.theme_course_id and not t.deleted and l.lesson_type = g.lesson_type) >= 0.5
+             where t.course_id = g.theme_course_id and not t.deleted and l.lesson_type = g.lesson_type
+               and l.id <> g.lesson_id
+               and upper(regexp_replace(l.name, '[0-9]+', '#', 'g')) = upper(regexp_replace(g.name, '[0-9]+', '#', 'g')))
 ),
 late as (
     select ms.course_id, ms.added_to_group_time, ms.months
@@ -103,5 +109,7 @@ select (select count(*) from mem) as active_groups,
            as other_group_30d,
        coalesce((select late.months from late), 0) as missed_months,
        (select c.name from late join courses c on c.id = late.course_id) as late_course,
+       (select sj.name_kz from late join courses c on c.id = late.course_id
+          join subjects sj on sj.id = c.subject_id) as late_subject,
        (select late.added_to_group_time + interval '5 hours' from late) as late_joined_almaty,
        (select count(*) from missed ms where ms.transferred and ms.months > 0) as transferred_missed;

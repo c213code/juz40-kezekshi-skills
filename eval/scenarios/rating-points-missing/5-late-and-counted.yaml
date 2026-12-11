@@ -23,8 +23,10 @@ results:
     odd_lesson: null
     other_group_30d: 0
     missed_months: 2
-    late_course: Қазақстан тарихы SMART ҚЫРКҮЙЕК 11 СЫНЫП 2027
+    late_course: ҚАЗАҚСТАН ТАРИХЫ SMART ҚЫРКҮЙЕК 11 СЫНЫП 2027 (ҚАЗАҚ ТІЛІНДЕ) | 2-ПОТОК
+      | КЕШКІ ТОП | ЖАҢА БАҒДАРЛАМА БОЙЫНША ДАЙЫНДЫҚ
+    late_subject: Қазақстан тарихы
     late_joined_almaty: '2026-11-05T14:20:00'
     transferred_missed: 0
 expect:
-  outcome: 6
+  outcome: 5

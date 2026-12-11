@@ -27,7 +27,7 @@ select (select count(*) from mine) as appeals_total,
        case when l.id is not null then coalesce(u.name, 'Жаттығу ҰБТ') end as last_unt_name,
        l.reviewer_role as last_reviewer_role,
        r.deleted as last_result_deleted,
-       cast(extract(day from now() - l.reviewed_at) as integer) as reviewed_days_ago,
+       cast(extract(day from (now() at time zone 'utc') - l.reviewed_at) as integer) as reviewed_days_ago,
        (select count(*) from unt_appeals o
          where o.question_id = l.question_id and o.reviewed_at = l.reviewed_at and not o.deleted) as batch_size,
        (select count(*) from unt_appeals o

@@ -1,4 +1,4 @@
-text: a@example.com ата-анаға айлық есеп жетпеді
+text: a@example.com ватсапқа жеткізілмеді деп қызыл болып тұр
 results:
   student-by-contact:
   - id: s1
@@ -21,12 +21,13 @@ results:
     last_sent_almaty: '2026-12-09T10:00:07'
     days_since_last: 3
     delivery_status: FAILED
-    failure_reason: '131049'
-    provider_error_code: '131049'
+    failure_reason: '131042'
+    provider_error_code: '131042'
     attempt_almaty: '2026-12-09T10:02:31'
     phone_differs: false
     ready_now: true
     weekly_on: false
+    silent: false
     queue_pending: false
 expect:
   outcome: 15

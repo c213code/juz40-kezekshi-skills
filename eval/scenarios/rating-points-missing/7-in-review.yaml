@@ -1,4 +1,4 @@
-text: a@example.com рейтингте 0 тұр
+text: a@example.com тапсырмаларды орындаған, бірақ рейтингте балдар шықпай тұр
 results:
   student-by-contact:
   - id: s1
@@ -15,7 +15,7 @@ results:
   rating-student-state:
   - active_groups: 2
     graded_30d: 0
-    in_review_30d: 0
+    in_review_30d: 3
     counted_30d: 0
     nonrating_30d: 0
     odd_nonrating_30d: 0
@@ -23,7 +23,8 @@ results:
     other_group_30d: 0
     missed_months: 0
     late_course: null
+    late_subject: null
     late_joined_almaty: null
     transferred_missed: 0
 expect:
-  outcome: 9
+  outcome: 7

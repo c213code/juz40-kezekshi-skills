@@ -8,7 +8,9 @@
 --   cache_only — CREATED без interactive_lesson_passing: ответы ещё только в quiz-Redis, в базе их нет;
 --   group_done, group_done_48h, group_open — одногруппники по этому уроку: сдали всего / за 48 ч / в процессе;
 --   lesson_done_48h, lesson_touched_48h — по уроку во всех группах (выборка до 3000 строк прогресса):
---     сдали за 48 ч / меняли строку за 48 ч; lesson_checked — размер выборки.
+--     сдали за 48 ч / меняли строку за 48 ч; lesson_checked — размер выборки; lesson_done_sample — сдавших (SUCCESS)
+--     в выборке за всё время; lesson_rarely_done — сдавших в выборке меньше 10 % (ночная синхронизация 03:30 трогает
+--     открытые строки, поэтому «трогали, но не сдали за 48 ч» само по себе не значит, что урок сломан).
 -- логика: незавершённый ПС живёт в quiz-Redis (studentInteractiveLessonPassingCache, ключ
 --         <student>_<group>_<lesson>, TTL 5 дней); InteractiveLessonProgressAppService.flushOrCache пишет в базу
 --         на финише, InteractiveLessonProgressSyncScheduler — ночью 03:30 по Алматы. Поэтому база может отставать
@@ -68,6 +70,8 @@ select (select count(*) from mem) as active_groups,
          where status = 'SUCCESS' and updated_at >= (now() at time zone 'utc') - interval '48 hours') as lesson_done_48h,
        (select count(*) from peers
          where updated_at >= (now() at time zone 'utc') - interval '48 hours') as lesson_touched_48h,
-       (select count(*) from peers) as lesson_checked
+       (select count(*) from peers) as lesson_checked,
+       (select count(*) from peers where status = 'SUCCESS') as lesson_done_sample,
+       (select count(*) filter (where status = 'SUCCESS') * 10 < count(*) from peers) as lesson_rarely_done
 from (select 1) one
 left join pick on true;

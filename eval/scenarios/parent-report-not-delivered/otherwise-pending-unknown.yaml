@@ -27,7 +27,8 @@ results:
     phone_differs: false
     ready_now: true
     weekly_on: false
+    silent: false
     queue_pending: false
 expect:
   fallback: agent
-  reason: исход 16
+  reason: исход 17

@@ -1,4 +1,4 @@
-text: a@example.com ата-анаға айлық есеп келмеді дейді
+text: a@example.com ата-ананың нөмірі дұрыс тұр, бірақ ватсапқа апталық рейтинг келмеді
 results:
   student-by-contact:
   - id: s1
@@ -16,17 +16,18 @@ results:
   - is_parent: false
     children: 0
     has_parent: true
-    last_type: MONTHLY
-    last_kk: айлық
-    last_sent_almaty: '2026-12-09T10:00:07'
+    last_type: WEEKLY
+    last_kk: апталық
+    last_sent_almaty: '2026-12-09T10:00:12'
     days_since_last: 3
     delivery_status: READ
     failure_reason: null
     provider_error_code: null
-    attempt_almaty: '2026-12-09T10:02:31'
-    phone_differs: false
-    ready_now: true
+    attempt_almaty: '2026-12-09T10:03:41'
+    phone_differs: true
+    ready_now: false
     weekly_on: false
+    silent: false
     queue_pending: false
 expect:
   outcome: 12

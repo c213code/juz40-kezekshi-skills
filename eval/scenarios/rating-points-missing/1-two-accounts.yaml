@@ -34,6 +34,7 @@ results:
     other_group_30d: 0
     missed_months: 0
     late_course: null
+    late_subject: null
     late_joined_almaty: null
     transferred_missed: 0
 expect:

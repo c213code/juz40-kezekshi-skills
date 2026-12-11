@@ -35,9 +35,9 @@ outcomes:
   - when: "first(ia).lesson_status == 'SUCCESS'"
     answer: "Оқушының соңғы ПС-ы «{ia.lesson}» аяқталған, балы {ia.score}/{ia.max_score}. Басқа сабақ туралы болса, пәні мен ай-аптасын жазыңыз."
     duty: "незавершённых ПС за 14 дней нет, последний сдан ({ia.period}, {ia.touched_almaty|date}). Балл не тот — 5-02, 5-04; просят открыть заново — сценарий lesson-locked"
-  - when: "first(ia).lesson_status == 'CREATED' and first(ia).lesson_checked >= 50 and first(ia).lesson_touched_48h >= 10 and first(ia).lesson_done_48h == 0"
+  - when: "first(ia).lesson_status == 'CREATED' and first(ia).lesson_checked >= 50 and first(ia).lesson_touched_48h >= 10 and first(ia).lesson_done_48h == 0 and first(ia).lesson_rarely_done == True"
     answer: "Соңғы 2 күнде «{ia.lesson}» сабағымен жұмыс істеген {ia.lesson_touched_48h} оқушының ешқайсысы оны аяқтамаған, бұл сабақтың өз ақауы болуы мүмкін. Тексеріп жатырмыз, нәтижесін хабарлаймыз."
-    duty: "по уроку {ia.lesson_id} из выборки {ia.lesson_checked} строк за 48 ч трогали {ia.lesson_touched_48h}, сдали 0: похоже на поломку урока (видео-элемент без отметки просмотра, неактивный item, вопрос без верного ответа). Открой урок в режиме методиста, логи /v1/students/progresses/groups/…/interactive/…; сообщи методисту и владельцу, не отвечай по одному"
+    duty: "по уроку {ia.lesson_id} из выборки {ia.lesson_checked} строк сдали всего {ia.lesson_done_sample} (< 10 %), за 48 ч трогали {ia.lesson_touched_48h}, сдали 0: похоже на поломку урока (видео-элемент без отметки просмотра, неактивный item, вопрос без верного ответа). Открой урок в режиме методиста, логи /v1/students/progresses/groups/…/interactive/…; сообщи методисту и владельцу, не отвечай по одному"
     risk: mass
   - when: "first(ia).lesson_status == 'CREATED'"
     answer: "Оқушының «{ia.lesson}» сабағындағы сақталған жауаптары мен видео белгілерін тексеріп жатырмыз, түзелген соң хабарлаймыз. Оған дейін сабақты бір құрылғыдан, бір браузер бетінен ғана ашсын."

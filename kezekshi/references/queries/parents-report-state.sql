@@ -11,10 +11,13 @@
 --     WhatsApp по отчёту не ставился;
 --   phone_differs — отчёт ушёл не на тот номер, что сейчас у родителя (последние 10 цифр);
 --   ready_now — сейчас WhatsApp-рассылка этого типа включена (канал и шаблон); weekly_on — включена ли апталық;
---   queue_pending — доставки нет, рассылка включена и отчёту меньше 48 часов: его ещё поставит планировщик.
+--   silent — отчёт из «тихой» рассылки (parent_report_dispatches.silent): в WhatsApp такие не ставятся никогда;
+--   queue_pending — доставки нет, рассылка не тихая, тоггл включён и отчёту меньше 48 часов: его ещё поставит
+--     планировщик (findSentWithoutDeliveryAfter: dispatch.silent = false, sent_at >= now - 48 ч).
 -- логика: ParentReportRecipientRepository.findRecipients (кому отчёт), ParentReportDeliveryService.enqueueDue,
 --         readyTypes, QUEUE_WINDOW 48 ч, ParentReportDeliveryWriter.enqueue (juz40, origin/master).
---         whatsapp.template-ready из конфигурации в базе не видно: ready_now его не учитывает.
+--         Готовность шаблона (WhatsAppProperties.isTemplateReady, env WHATSAPP_READY_TEMPLATES, по умолчанию
+--         PARENT_REPORT_* там нет) в базе не видна: ready_now и queue_pending учитывают только тогглы.
 -- время: в базе UTC, *_almaty уже +5
 with me as (
     select u.id, u.parent_id, 'PARENT' = any (u.roles) and not ('STUDENT' = any (u.roles)) as is_parent
@@ -34,7 +37,7 @@ st as (
       from me
 ),
 rep as (
-    select r.id, r.type, r.sent_at
+    select r.id, r.type, r.sent_at, r.dispatch_id
       from parent_reports r, st
      where r.student_id = st.id and not r.deleted and r.sent_at is not null
      order by r.sent_at desc, r.type desc
@@ -54,7 +57,7 @@ select st.is_parent, st.children,
        rep.type as last_type,
        case rep.type when 'WEEKLY' then 'апталық' when 'MONTHLY' then 'айлық' end as last_kk,
        rep.sent_at + interval '5 hours' as last_sent_almaty,
-       cast(extract(day from now() - rep.sent_at) as integer) as days_since_last,
+       cast(extract(day from (now() at time zone 'utc') - rep.sent_at) as integer) as days_since_last,
        d.status as delivery_status, d.failure_reason, a.provider_error_code,
        a.created_at + interval '5 hours' as attempt_almaty,
        case when a.id is not null
@@ -63,7 +66,9 @@ select st.is_parent, st.children,
             else false end as phone_differs,
        tg.channel_on and case rep.type when 'WEEKLY' then tg.weekly_tpl when 'MONTHLY' then tg.monthly_tpl else false end as ready_now,
        tg.channel_on and tg.weekly_tpl as weekly_on,
-       d.id is null and rep.id is not null and rep.sent_at > now() - interval '48 hours'
+       coalesce(dp.silent, false) as silent,
+       d.id is null and rep.id is not null and not coalesce(dp.silent, false)
+           and rep.sent_at >= (now() at time zone 'utc') - interval '48 hours'
            and tg.channel_on and case rep.type when 'WEEKLY' then tg.weekly_tpl when 'MONTHLY' then tg.monthly_tpl else false end
            as queue_pending
 from st
@@ -71,6 +76,7 @@ cross join tg
 left join users s on s.id = st.id
 left join users p on p.id = s.parent_id and not p.deleted
 left join rep on true
+left join parent_report_dispatches dp on dp.id = rep.dispatch_id
 left join lateral (select x.id, x.status, x.failure_reason, x.attempt_id
                      from parent_report_deliveries x
                     where x.report_id = rep.id and not x.deleted

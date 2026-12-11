@@ -38,6 +38,7 @@ results:
     phone_differs: false
     ready_now: false
     weekly_on: false
+    silent: false
     queue_pending: false
 expect:
   outcome: 1

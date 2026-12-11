@@ -32,5 +32,7 @@ results:
     lesson_done_48h: 0
     lesson_touched_48h: 214
     lesson_checked: 1180
+    lesson_done_sample: 3
+    lesson_rarely_done: true
 expect:
   outcome: 5

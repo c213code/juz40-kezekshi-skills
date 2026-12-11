@@ -1,5 +1,5 @@
-text: a@example.com оқушы тапсырмаларды орындаған, бірақ жалпы рейтингте ол балдар
-  шықпай тұр
+text: a@example.com теориялық сабақтарды көрген, бірақ прогрессі рейтингке қосылмай
+  тұр
 results:
   student-by-contact:
   - id: s1
@@ -19,12 +19,13 @@ results:
     in_review_30d: 1
     counted_30d: 9
     nonrating_30d: 5
-    odd_nonrating_30d: 0
-    odd_lesson: null
+    odd_nonrating_30d: 1
+    odd_lesson: №2 ҮЙ ЖҰМЫСЫ
     other_group_30d: 0
     missed_months: 0
     late_course: null
+    late_subject: null
     late_joined_almaty: null
     transferred_missed: 0
 expect:
-  outcome: 10
+  outcome: 9
