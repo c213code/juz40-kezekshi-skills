@@ -1,0 +1,32 @@
+text: a@example.com ата-анаға рейтинг келмеді
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: null
+    created_at: '2026-09-01T10:00:00'
+  parents-report-state:
+  - is_parent: false
+    children: 0
+    has_parent: false
+    last_type: null
+    last_kk: null
+    last_sent_almaty: null
+    days_since_last: null
+    delivery_status: null
+    failure_reason: null
+    provider_error_code: null
+    attempt_almaty: null
+    phone_differs: false
+    ready_now: false
+    weekly_on: false
+    queue_pending: false
+expect:
+  outcome: 4

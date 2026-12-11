@@ -1,0 +1,43 @@
+text: +77000000001 осы ата-анаға рейтинг келмепті ватсапқа
+results:
+  student-by-contact:
+  - id: s1
+    username: a@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: p1
+    created_at: '2026-09-01T10:00:00'
+  - id: s2
+    username: b@example.com
+    firstname: Оқушы
+    lastname: Тест
+    phone_number: '+77000000001'
+    roles:
+    - STUDENT
+    deleted: false
+    is_soft_registration: false
+    parent_id: p1
+    created_at: '2026-09-01T10:00:00'
+  parents-report-state:
+  - is_parent: false
+    children: 0
+    has_parent: true
+    last_type: WEEKLY
+    last_kk: апталық
+    last_sent_almaty: '2026-12-09T10:00:12'
+    days_since_last: 3
+    delivery_status: null
+    failure_reason: null
+    provider_error_code: null
+    attempt_almaty: null
+    phone_differs: false
+    ready_now: false
+    weekly_on: false
+    queue_pending: false
+expect:
+  outcome: 1

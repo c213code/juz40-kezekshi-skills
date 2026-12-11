@@ -1,0 +1,79 @@
+id: parent-report-not-delivered
+title: "Еженедельный или месячный отчёт (рейтинг) не дошёл родителю в WhatsApp"
+area: parents
+signs:
+  - "ата-анаға апталық рейтинг бармады"
+  - "ата ананың номері дұрыс тұр пфда, бірақ ватсапқа рейтинг жіберілмей тұр"
+  - "ата-аналарға ватсаптан рейтинг жіберілмеген екен"
+  - "осы ата-анаға рейтинг келмепті ватсапқа"
+  - "ватсапқа жеткізілмеді деп қызыл болып тұр"
+  - "Хабарлама жетпеген балалар · WhatsApp жеткізе алмады"
+  - "ата-анаға айлық есеп келмеді"
+  - "родителю не пришёл отчёт в WhatsApp"
+inputs:
+  contact: {from: text, kind: email_or_phone, required: true}
+steps:
+  - query: student-by-contact
+    as: student
+    params: {contact: input.contact}
+  - query: parents-report-state
+    as: rep
+    params: {user_id: student.id}
+outcomes:
+  - when: "rows(student) == 0"
+    answer: "Бұл пошта немесе нөмір бойынша аккаунт табылмады. Оқушының не ата-ананың платформадағы логинін жіберіңіз."
+    duty: "ничего, отправь ответ и жди логин"
+  - when: "rows(student) > 1"
+    answer: "Бұл байланысқа бірнеше аккаунт тіркелген. Оқушының платформаға кіретін поштасын жіберіңіз."
+    duty: "у контакта несколько аккаунтов: дождись почты ученика"
+  - when: "first(rep).is_parent == True and first(rep).children == 0"
+    answer: "Бұл ата-ана аккаунтына бірде-бір оқушы байланбаған, сондықтан оған есеп жіберілмейді. Оқушы профиліне осы ата-ананың нөмірін қосу керек."
+    duty: "контакт родителя без детей (users.parent_id): отчёт строится по ученику с родителем (ParentReportRecipientRepository.findRecipients). Привязку делает куратор в профиле ученика; номер у другого аккаунта — сначала выясни, чей он (7-06)"
+  - when: "first(rep).is_parent == True and first(rep).children > 1"
+    answer: "Бұл ата-анаға {rep.children} оқушы байланған. Есебі жетпеген оқушының поштасын не нөмірін жіберіңіз."
+    duty: "у родителя несколько детей, отчёт и доставка — по каждому ребёнку отдельно: дождись контакта ученика и прогони сценарий по нему"
+  - when: "first(rep).has_parent == False"
+    answer: "Оқушыға ата-ана аккаунты байланбаған, сондықтан есеп ешкімге жіберілмейді. Оқушы профиліне ата-ананың нөмірін қосу керек."
+    duty: "у ученика нет живого родителя: отчёт не строится вовсе (findRecipients берёт только u.parent_id is not null). Привязку делает куратор в профиле ученика; номер у другого аккаунта — сначала выясни, чей он (7-06)"
+  - when: "first(rep).last_type == None"
+    answer: "Бұл оқушыға ата-ана есебі әлі жасалмаған. Есеп курсы төленген, сабағы жүріп жатқан оқушыға ғана жасалады, IELTS пен General English курстарына жасалмайды."
+    duty: "отчётов нет: получатель — живое участие в группе идущего потока с рейтинговым уроком за 21 день, родитель есть, оплата (UnpaidParentReportRecipientFilter), не IELTS/GENERAL_ENGLISH. Проверь оплату open-payment-windows и группы groups-student-memberships"
+  - when: "first(rep).days_since_last > 8"
+    answer: "Бұл оқушыға соңғы есеп {rep.last_sent_almaty|date} жасалған, содан бері жаңа есеп болмаған. Есеп курсы төленген, сабағы жүріп жатқан оқушыға ғана жасалады."
+    duty: "последний отчёт {rep.last_type} от {rep.last_sent_almaty|date}, в последних рассылках ученика нет: обычно неоплата, выход из группы или поток закончился (findRecipients + UnpaidParentReportRecipientFilter). Проверь open-payment-windows и groups-student-memberships"
+  - when: "first(rep).queue_pending == True"
+    answer: "Соңғы {rep.last_kk} есеп {rep.last_sent_almaty|date} жасалды, қазір WhatsApp-қа жіберу кезегінде тұр. Ата-ана оны кабинеттегі «Рейтинг» бөлімінен де көре алады."
+    duty: "отчёт моложе 48 ч, рассылка включена, доставки ещё нет: планировщик ставит раз в минуту порциями (ParentReportDeliveryService.enqueueDue). Если через час доставки всё нет — логи «WhatsApp attempt» и ошибки рендера картинки (месячный)"
+  - when: "first(rep).delivery_status == None and first(rep).ready_now == False"
+    answer: "Соңғы {rep.last_kk} есеп {rep.last_sent_almaty|date} жасалған, бірақ {rep.last_kk} есептер қазір WhatsApp-қа жіберілмейді. Ата-ана оны кабинеттегі «Рейтинг» бөлімінен көре алады."
+    duty: "WhatsApp-рассылка этого типа выключена (тоггл Notification.WhatsApp.Template.PARENT_REPORT_{rep.last_type}.Enabled или Notification.WhatsApp.Enabled), повторной отправки нет. Сроки включения — у владельца Parent Analytics; на «Таныстым» и «Растау» — 7-10, 7-11"
+  - when: "first(rep).delivery_status == None"
+    answer: "Соңғы {rep.last_kk} есеп {rep.last_sent_almaty|date} WhatsApp-қа жіберілмей, тек кабинетке шыққан. Ата-ана оны кабинеттегі «Рейтинг» бөлімінен көре алады."
+    duty: "рассылка сейчас включена, но отчёт в очередь не попал: включили позже 48 ч после отчёта (QUEUE_WINDOW, DV-9672) или запись падала все 48 ч (логи ParentReportDeliveryService). Повторной отправки нет, следующий отчёт пойдёт в WhatsApp"
+  - when: "first(rep).failure_reason == 'NO_PHONE'"
+    answer: "Ата-ана профилінде телефон нөмірі жоқ немесе қате, сондықтан есеп WhatsApp-қа жіберілмеген. Есеп кабинеттегі «Рейтинг» бөлімінде бар, WhatsApp-қа келу үшін профильге дұрыс нөмір жазу керек."
+    duty: "NO_PHONE: номер родителя пуст или не нормализуется (ParentReportDeliveryWriter.enqueue). Номер правит куратор в профиле ученика или родитель в своём профиле; повторной отправки нет"
+  - when: "first(rep).phone_differs == True"
+    answer: "Соңғы {rep.last_kk} есеп {rep.attempt_almaty|date} ата-ананың профиліндегі қазіргі нөмірден басқа нөмірге жіберілген. Есеп кабинеттегі «Рейтинг» бөлімінде бар, келесі WhatsApp хабарламасы қазіргі нөмірге барады."
+    duty: "отчёт ушёл на прежний номер (статус {rep.delivery_status}): номер сменили позже или сменили родителя. Кто правил — логи --mapping \"/v1/admin/users/<id>/change\" около времени правки; повторно отправить отчёт платформа не умеет"
+  - when: "first(rep).delivery_status in ('SENT', 'DELIVERED', 'READ')"
+    answer: "Соңғы {rep.last_kk} есеп {rep.attempt_almaty|date} ата-ананың WhatsApp-ына жіберілген. Ата-ана JUZ40 чатын тексерсін, есеп кабинеттегі «Рейтинг» бөлімінде де бар."
+    duty: "статус {rep.delivery_status}: READ — родитель открыл, DELIVERED — дошло до телефона, SENT — Meta приняла. Если спрашивают про другой тип отчёта (апталық/айлық) — смотри parents-report-delivery по строкам"
+  - when: "first(rep).provider_error_code == '131026'"
+    answer: "WhatsApp бұл нөмірге хабарлама жеткізе алмады: нөмірде WhatsApp жоқ, қосымша ескі не JUZ40 бұғатталған болуы мүмкін. Ата-ана WhatsApp-ты тексерсін не профильге басқа нөмір жазсын, есеп «Рейтинг» бөлімінде бар."
+    duty: "Meta 131026 (undeliverable) на номер родителя: резервной SMS у отчёта нет намеренно, повторной отправки нет"
+  - when: "first(rep).provider_error_code == '131042'"
+    answer: "Есеп JUZ40-тың WhatsApp аккаунтындағы техникалық қатемен жетпеді, ата-ана тарапынан қате жоқ. Есеп кабинеттегі «Рейтинг» бөлімінде бар."
+    duty: "Meta 131042 — проблема оплаты бизнес-аккаунта Meta, задевает всех: сообщи владельцу Parent Analytics, не отвечай по одному"
+    risk: mass
+  - when: "first(rep).delivery_status == 'FAILED' and first(rep).provider_error_code != None"
+    answer: "Соңғы {rep.last_kk} есеп WhatsApp-қа жеткізілмеді, WhatsApp жағы қате қайтарды. Ата-ана оны кабинеттегі «Рейтинг» бөлімінен көре алады."
+    duty: "код Meta {rep.provider_error_code}: логи --text \"WhatsApp attempt\" --since 7d --errors; если у многих — сбой провайдера, сообщи владельцу Parent Analytics"
+  - when: otherwise
+    fallback: agent
+    duty: "не по сценарию (PENDING с UNKNOWN, FAILED NO_PARENT при родителе сейчас и т. п.): разбор по 7-08, строки — parents-report-delivery"
+examples:
+  - "a@example.com ата-анаға апталық рейтинг бармады, осы апта да бармады дейді"
+  - "+77000000001 осы ата-анаға рейтинг келмепті ватсапқа, ватсап нөмірі дұрыс тұр"
+  - "b@example.com ватсапқа жеткізілмеді деп қызыл болып тұр"
+verified: {date: "2026-12-12", juz40: "4c0fc6803a", juz40-front: "f4de6eca77"}

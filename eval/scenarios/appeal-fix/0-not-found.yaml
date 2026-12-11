@@ -1,0 +1,5 @@
+text: a@example.com апп қабылданбайды деп басылып кетті
+results:
+  student-by-contact: []
+expect:
+  outcome: 0

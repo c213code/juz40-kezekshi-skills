@@ -1,0 +1,4 @@
+text: ата-анаға апталық рейтинг бармады
+results: {}
+expect:
+  missing_contact: true
