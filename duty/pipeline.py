@@ -177,16 +177,11 @@ async def _scenario_answer(deps: Deps, s: Scenario, text: str, result: Result, c
                   cost_usd=0.0, session_id=None)
 
 
-def _photo_lines(photos: list[Path] | None) -> str:
-    if not photos:
-        return ""
-    return "\n\nФото к обращению (локальные файлы):\n" + "\n".join(str(p) for p in photos)
-
-
 async def _agent_answer(deps: Deps, task: Task, case_dir: Path, text: str, hint: str,
                         resume: str | None, photos: list[Path] | None, acc: _Run,
                         scenario_id: str | None) -> Answer:
-    agent_task = dataclasses.replace(task, text=text + _photo_lines(photos))
+    # В photos агенту — пути копий в папке случая (build_prompt выводит их вне <обращение>).
+    agent_task = dataclasses.replace(task, text=text, photos=[str(p) for p in photos or []])
     res = await deps.agent(deps.cfg, agent_task, case_dir, hint, resume)
     acc.spend(AGENT_MODEL, float(res.cost_usd or 0.0))
     log = res.tool_log

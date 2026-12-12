@@ -282,7 +282,7 @@ class PipelineTest(unittest.TestCase):
         answer = self.run_handle(make_task("что-то странное"), self.deps(FakeClient(), agent), photos=[photo])
         copied = self.cfg.cases_dir / answer.case_ref / "photos" / "p1.jpg"
         self.assertEqual(copied.read_bytes(), b"IMG")
-        self.assertIn(str(copied), agent.calls[0]["task"].text)
+        self.assertEqual(agent.calls[0]["task"].photos, [str(copied)])
         self.assertNotIn(str(photo), agent.calls[0]["task"].text)
 
     def test_exception_becomes_answer(self):
