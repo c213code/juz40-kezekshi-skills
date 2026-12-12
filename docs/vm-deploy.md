@@ -8,6 +8,38 @@
 - **Владелец** — всё, где вводится секрет или меняется сеть.
 - **Claude** — остальное, по слову владельца, в сессии с доступом к VM по SSH.
 
+## Автономный дежурный: порядок шагов
+
+Исполнитель (`duty/main.py`, пользователь `kezekshi`) и процесс правок (`duty/fixer.py`, пользователь `kezekshi-fix`) работают как службы systemd. Ни одна команда ниже ещё не выполнялась на настоящей VM; скрипты проверены только `bash -n`.
+
+Что где лежит:
+
+| Что | Где | Владелец, режим |
+|---|---|---|
+| env исполнителя | `/etc/kezekshi/executor.env` | `kezekshi`, 0600 |
+| env fixer (пароль записи, токены) | `/etc/kezekshi/fixer.env` | `kezekshi-fix`, 0600 |
+| код исполнителя и его venv | `/opt/kezekshi/repo`, `/opt/kezekshi/venv` | код `kezekshi-git`, venv `root:root` 755 |
+| код fixer и его venv | `/opt/kezekshi-fix/repo`, `/opt/kezekshi-fix/venv` | то же: службы код не меняют |
+| случаи, журнал | `/var/lib/kezekshi/{cases,journal}` | `kezekshi`, 750 |
+| файлы правок | `/var/lib/kezekshi/fixes` | `kezekshi:kezekshi-fix`, 2750 (пишет исполнитель, читает fixer) |
+| состояние fixer | `/var/lib/kezekshi/fixer-state` | `kezekshi-fix`, 700 |
+
+Кто что делает:
+
+1. **Владелец (sudo)**: `sudo bash deploy/bootstrap.sh` из клона репозитория навыков. Создаёт пользователей, группу `kezekshi-fix`, папки с точными правами, два venv, шаблоны env (секреты пустые), две копии кода, юниты. Службы **не включены**. Если клонирование навыков не удалось (нужен доступ у `kezekshi-git`, шаг 5), повторить клон по подсказке скрипта.
+2. **Админ базы**: `psql -f deploy/fixer-role.sql`, `\password kezekshi_fix`, затем `python3 deploy/gen_fixer_grants.py > grants.sql && psql -f grants.sql`. Нужна и роль только на чтение для реплики (`RO_DSN`).
+3. **Владелец вводит секреты** (никто другой, в чат не отправлять):
+   `sudo -u kezekshi nano /etc/kezekshi/executor.env`: `SUPPORT_URL`, `SUPPORT_EXECUTOR_TOKEN`, `RO_DSN`, `ANTHROPIC_API_KEY`; по желанию `LOGS_SERVICE_*`, `SENTRY_TOKEN`.
+   `sudo -u kezekshi-fix nano /etc/kezekshi/fixer.env`: `SUPPORT_URL`, `SUPPORT_FIXER_TOKEN`, `RW_DSN`, `RO_DSN`, `ANTHROPIC_API_KEY`, `PLATFORM_URL`, `PLATFORM_ADMIN_TOKEN`. Пароль записи и токен платформы есть только здесь. Пути уже вписаны.
+4. **Владелец**: копии продуктовых репозиториев и таймер (шаги 4 ниже), права на чтение у `kezekshi-git`.
+5. **Проверка**: `bash deploy/check.sh` (нужен sudo без пароля, иначе проверки служебных пользователей пропускаются). Проверяет: реплика отвечает ролью только на чтение; `kezekshi` не читает `fixer.env`; `kezekshi-fix` не пишет в `fixes` и не меняет venv; ссылок наружу в копиях кода нет; Support отвечает на heartbeat обоими токенами. Один платный запуск агента (до $0.05, текст и картинка) делает `bash deploy/check.sh --smoke-agent`. Если SDK требует отдельный CLI, поставить `npm i -g @anthropic-ai/claude-code` и повторить.
+6. **Владелец запускает службы**: `sudo systemctl enable --now kezekshi-executor kezekshi-fixer`. Журнал: `journalctl -u kezekshi-executor -f`.
+7. **Приёмка части A**: `duty/replay.py` с реальной репликой выбирает те же сценарии и исходы, что фикстуры `eval/scenarios/`, и не хуже прогона 11.12 на `eval/cases/` (59 из 60). Включение в Support: сначала B7 (флаги `dutyAgentEnabled`, `dutyEnabled`), затем правки по C8.
+
+Обновление кода: таймер `kezekshi-fetch.timer` раз в 15 минут делает `git pull --ff-only` обеих копий навыков. Службы подхватят новый код после `sudo systemctl restart kezekshi-executor kezekshi-fixer`; перезапуск делает владелец.
+
+Остановка: `sudo systemctl disable --now kezekshi-executor kezekshi-fixer`. Задания в Support при этом остаются в очереди, сторож пишет дежурному и владельцу.
+
 ## Основной путь: VM от компании внутри сети
 
 Решение от 30.11.2026. Студенческая VM в Azure, где стоит сервис логов, не подходит: на ней 1 ГБ памяти, а агенту нужно 4 ГБ.
@@ -15,12 +47,12 @@
 На VM внутри сети шаг 3 (WireGuard) не нужен: база и Kibana доступны напрямую, конфликта с личным VPN владельца нет. Шаги 2, 4 (таймер) и 6 выполняет скрипт, шаг проверки тоже:
 
 ```bash
-sudo bash deploy/bootstrap.sh                                  # пакеты, группа, папки, окружение, таймер
+sudo bash deploy/bootstrap.sh                                  # пакеты, пользователи, папки, venv, шаблоны env, юниты, таймер
 sudo bash deploy/add-duty-user.sh <имя> <файл с открытым ключом>   # на каждого дежурного
 bash deploy/check.sh                                           # под пользователем дежурного
 ```
 
-Скрипты проверены только на синтаксис: на настоящей VM их ещё никто не запускал.
+Скрипты проверены только на синтаксис: на настоящей VM их ещё никто не запускал. Секреты скрипты не просят и не пишут.
 
 Что попросить у DevOps:
 
