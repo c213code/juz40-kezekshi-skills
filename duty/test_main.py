@@ -354,6 +354,15 @@ class SchedulerTest(unittest.IsolatedAsyncioTestCase):
         line = self.cfg.journal_path.with_name("case_index.jsonl").read_text().splitlines()[-1]
         self.assertEqual(json.loads(line)["at"], utc(12, 12).isoformat())
 
+    async def test_long_report_truncated_before_notify(self):
+        from unittest import mock
+        with mock.patch("main.reports.weekly_summary", return_value="я" * 5000):
+            await self.tick(utc(14, 9, 30))
+        sent = self.to("owner")
+        self.assertEqual(len(sent), 1)
+        self.assertLessEqual(len(sent[0]), 3900)
+        self.assertTrue(sent[0].endswith("…"))
+
     async def test_old_state_keys_pruned(self):
         self.sent.update({"evening:2026-09-01", "cost-month:2026-09", "evening:2026-12-01", "cost-month:2026-11"})
         await self.tick(utc(12, 12))

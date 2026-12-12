@@ -33,22 +33,28 @@ def _day_start(day: date) -> datetime:
     return datetime.combine(day, time.min, tzinfo=ALMATY)
 
 
+# Пропуски (не обращение: path='skip') — не случаи: в счёт случаев и «без отметки» не идут,
+# их стоимость в цене дня остаётся.
+NOT_SKIP = "COALESCE(path, '') != 'skip'"
+
+
 def _pct(part: int, whole: int) -> str:
     return f"{round(100 * part / whole)}%" if whole else "—"
 
 
 def count_day(conn, day: date) -> int:
     lo, hi = _iso(_day_start(day)), _iso(_day_start(day + timedelta(days=1)))
-    return conn.execute("SELECT COUNT(*) FROM cases WHERE received_at >= ? AND received_at < ?",
+    return conn.execute(f"SELECT COUNT(*) FROM cases WHERE received_at >= ? AND received_at < ? AND {NOT_SKIP}",
                         (lo, hi)).fetchone()[0]
 
 
 def evening_report(conn, day: date) -> str:
     """Отчёт за календарный день по Алматы."""
     lo, hi = _iso(_day_start(day)), _iso(_day_start(day + timedelta(days=1)))
-    where = "received_at >= ? AND received_at < ?"
-    total, cost = conn.execute(
-        f"SELECT COUNT(*), COALESCE(SUM(cost_usd), 0) FROM cases WHERE {where}", (lo, hi)).fetchone()
+    period = "received_at >= ? AND received_at < ?"
+    where = f"{period} AND {NOT_SKIP}"
+    cost = conn.execute(f"SELECT COALESCE(SUM(cost_usd), 0) FROM cases WHERE {period}", (lo, hi)).fetchone()[0]
+    total = conn.execute(f"SELECT COUNT(*) FROM cases WHERE {where}", (lo, hi)).fetchone()[0]
     lines = [f"Отчёт кезекші за {day.isoformat()}", f"Случаев: {total}"]
     if total:
         by_scenario = conn.execute(
@@ -83,9 +89,11 @@ def ready_scenarios(conn, now: datetime) -> list[str]:
 
 def weekly_summary(conn, now: datetime) -> str:
     since = _iso(now - timedelta(days=WINDOW_DAYS))
-    total, agent, cost, latency = conn.execute(
-        "SELECT COUNT(*), COALESCE(SUM(path = 'agent'), 0), COALESCE(SUM(cost_usd), 0), AVG(latency_s) "
-        "FROM cases WHERE received_at >= ?", (since,)).fetchone()
+    total, agent, latency = conn.execute(
+        "SELECT COUNT(*), COALESCE(SUM(path = 'agent'), 0), AVG(latency_s) "
+        f"FROM cases WHERE received_at >= ? AND {NOT_SKIP}", (since,)).fetchone()
+    cost = conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM cases WHERE received_at >= ?",
+                        (since,)).fetchone()[0]
     as_is, marks = share_as_is(conn, None, WINDOW_DAYS, now)
     lines = [f"Сводка кезекші за {WINDOW_DAYS} дней", f"Случаев: {total}",
              f"Без правок: {_pct(as_is, marks)} ({as_is} из {marks} с отметкой)",

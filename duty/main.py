@@ -214,6 +214,13 @@ def _save_sent(path: Path, sent: set[str]) -> None:
     os.replace(tmp, path)
 
 
+NOTIFY_MAX = 3900  # предел Telegram 4096, с запасом на оформление в Support
+
+
+def _clip(text: str, limit: int = NOTIFY_MAX) -> str:
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
 async def scheduler_tick(deps: Deps, support: SupportClient, now: datetime, sent: set[str],
                          last_cost_check: datetime | None) -> datetime | None:
     """Один проход планировщика; `now` — параметр (aware). Ключ попадает в `sent` и на диск
@@ -225,7 +232,7 @@ async def scheduler_tick(deps: Deps, support: SupportClient, now: datetime, sent
     _prune_sent(sent, local.date())
 
     async def send(to: str, text: str, *keys: str) -> None:
-        await asyncio.to_thread(support.notify, to, text)
+        await asyncio.to_thread(support.notify, to, _clip(text))
         sent.update(keys)
         _save_sent(path, sent)
 

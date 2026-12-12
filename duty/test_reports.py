@@ -47,6 +47,16 @@ class EveningTest(unittest.TestCase):
         self.assertIn("Предложено правок кнопкой: 1", text)
         self.assertIn("$1.50", text)
 
+    def test_skip_not_counted_as_case_but_cost_kept(self):
+        add(self.conn, "a", 10, action="sent_as_is", cost=0.10)
+        add(self.conn, "s", 20, path="skip", scenario=None, cost=0.02)
+        text = reports.evening_report(self.conn, DAY)
+        self.assertIn("Случаев: 1", text)
+        self.assertIn("без отметки: 0", text)
+        self.assertNotIn("без сценария", text)
+        self.assertIn("$0.12", text)
+        self.assertEqual(reports.count_day(self.conn, DAY), 1)
+
     def test_other_day_not_counted(self):
         add(self.conn, "old", 60 * 30)  # 30 часов назад
         self.assertIn("Случаев: 0", reports.evening_report(self.conn, DAY))
@@ -93,6 +103,15 @@ class WeeklyTest(unittest.TestCase):
         self.assertIn("$1.00", text)
         self.assertIn("15 с", text)
         self.assertIn("s1: 1 из 2", text)
+
+    def test_summary_skips_not_cases(self):
+        add(self.conn, "a", 10, action="sent_as_is", cost=0.5, latency=10)
+        add(self.conn, "s", 20, path="skip", scenario=None, cost=0.1, latency=100)
+        text = reports.weekly_summary(self.conn, NOW)
+        self.assertIn("Случаев: 1", text)
+        self.assertIn("нетиповых: 0%", text)
+        self.assertIn("10 с", text)
+        self.assertIn("$0.60", text)
 
     def test_empty(self):
         self.assertIn("Случаев: 0", reports.weekly_summary(self.conn, NOW))
