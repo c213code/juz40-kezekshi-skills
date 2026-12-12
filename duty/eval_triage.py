@@ -27,8 +27,12 @@ def evaluate(client, fixtures_root: Path, scenarios_root: Path):
     misses = []
     for path in sorted(Path(fixtures_root).glob("*/*.yaml")):
         expected = path.parent.name
-        result = triage(client, load_fixture(path).text, index, ids)
         total += 1
+        try:
+            result = triage(client, load_fixture(path).text, index, ids)
+        except Exception as e:  # сеть, формат фикстуры: считаем промахом и идём дальше
+            misses.append((f"{expected}/{path.name}", f"error: {type(e).__name__}: {e}"))
+            continue
         spent += result.cost_usd
         if result.is_request and result.scenario_id == expected:
             hits += 1

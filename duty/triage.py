@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 import _paths  # noqa: F401
 from scenario import Scenario
@@ -69,16 +69,23 @@ def build_index(scenarios: list[Scenario]) -> str:
 
 def triage(client, text: str, index: str, ids: set[str]) -> Triage:
     """Один вызов Haiku. Текст обращения только в `messages`, индекс — в кэшируемом system."""
-    response = client.messages.parse(
-        model=MODEL,
-        max_tokens=1024,
-        system=[
-            {"type": "text", "text": INSTRUCTION},
-            {"type": "text", "text": index, "cache_control": {"type": "ephemeral"}},
-        ],
-        messages=[{"role": "user", "content": text}],
-        output_format=TriageOut,
-    )
+    try:
+        response = client.messages.parse(
+            model=MODEL,
+            max_tokens=1024,
+            system=[
+                {"type": "text", "text": INSTRUCTION},
+                {"type": "text", "text": index, "cache_control": {"type": "ephemeral"}},
+            ],
+            messages=[{"role": "user", "content": text}],
+            output_format=TriageOut,
+        )
+    except ValidationError:
+        # Ответ обрезан (max_tokens) и не разобрался: обращение не теряем, отдаём агенту.
+        return Triage(True, None, 0.0)
     out = response.parsed_output
+    if out is None:
+        # Отказ или нет текстового блока: так же отдаём агенту.
+        return Triage(True, None, cost(response.usage, MODEL))
     scenario_id = out.scenario_id if out.is_request and out.scenario_id in ids else None
     return Triage(out.is_request, scenario_id, cost(response.usage, MODEL))

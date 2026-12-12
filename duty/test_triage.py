@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _paths  # noqa: E402,F401
 from scenario import Scenario  # noqa: E402
+from pydantic import ValidationError  # noqa: E402
 from triage import Triage, TriageOut, build_index, cost, triage  # noqa: E402
 
 
@@ -85,6 +86,23 @@ class TriageTests(unittest.TestCase):
     def test_triage_cost_filled(self):
         client = FakeClient(TriageOut(is_request=True, scenario_id=None), usage(1_000_000, 0))
         self.assertAlmostEqual(triage(client, "т", "i", set()).cost_usd, 0.10)
+
+    def test_refusal_goes_to_agent(self):
+        client = FakeClient(None, usage(1_000_000, 0))
+        r = triage(client, "текст", "idx", {"a"})
+        self.assertEqual((r.is_request, r.scenario_id), (True, None))
+        self.assertAlmostEqual(r.cost_usd, 0.10)
+
+    def test_validation_error_goes_to_agent(self):
+        client = FakeClient(None)
+
+        def boom(**kwargs):
+            TriageOut.model_validate_json("{")  # обрезанный JSON
+        client.parse = boom
+        with self.assertRaises(ValidationError):
+            TriageOut.model_validate_json("{")
+        r = triage(client, "текст", "idx", {"a"})
+        self.assertEqual((r.is_request, r.scenario_id, r.cost_usd), (True, None, 0.0))
 
 
 if __name__ == "__main__":
