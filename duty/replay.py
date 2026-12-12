@@ -7,7 +7,9 @@
 исполнителем из её `results`; агент — заглушка, в API не ходит. Настоящие вызовы — только
 сортировка (Haiku) и выравнивание (Sonnet). `cases` — тексты `eval/cases/E*.md` на живой реплике;
 сырые ответы — в `eval/results/runs/<дата>-vm/` (папка в .gitignore: в ответах личные данные),
-сводка `summary.md` — в формате `eval/results/*.md`, её считает `eval/score.py`.
+сводка `summary.md` рядом — в формате `eval/results/*.md` (текст для чата в блоке кода), её
+считает `eval/score.py`. Она лежит в `runs/` и не коммитится: в ней личные данные. Запись прогона
+`eval/results/<дата>-vm.md` владелец пишет вручную, без личных данных.
 
 Журнал, папки случаев и файлы правок прогона — во временной папке: настоящий журнал и очередь
 процесса правок прогон не трогает.
@@ -111,8 +113,21 @@ def _front_matter(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _fenced(a: Answer, md: str) -> str:
+    """Текст для чата — в блоке кода, чтобы `eval/score.py` взял его целиком, как в старых прогонах."""
+    if a.chat is None:
+        return md
+    return md.replace(f"**Ответ в чат**\n{a.chat}", f"**Ответ в чат**\n\n```\n{a.chat}\n```", 1)
+
+
 def replay_cases(cases: list[Path], source: Path, deps: Deps, out_dir: Path | None = None) -> Path:
-    """Тексты кейсов через живую реплику. Возвращает путь к `summary.md`.
+    """Тексты кейсов через живую реплику. Возвращает путь к `summary.md`."""
+    return _run_cases(cases, source, deps, out_dir)[0]
+
+
+def _run_cases(cases: list[Path], source: Path, deps: Deps,
+               out_dir: Path | None) -> tuple[Path, int, int]:
+    """Возвращает (summary, пропущено, всего).
 
     `source` — папка, где лежат `<source кейса>/task.md` (на Mac владельца это
     `~/.claude/tg-inbox/inbox`, на VM её переносит владелец). Фото кейсов не передаются.
@@ -122,16 +137,19 @@ def replay_cases(cases: list[Path], source: Path, deps: Deps, out_dir: Path | No
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     blocks: list[str] = []
+    skipped = total = 0
     for case in sorted(Path(c) for c in cases):
+        total += 1
         meta = _front_matter(case)
         case_id = str(meta.get("id") or case.stem)
         task_file = Path(source) / str(meta.get("source", "")) / "task.md"
         if not meta.get("source") or not task_file.is_file():
+            skipped += 1
             blocks.append(f"### {case_id}\n\nнет task.md в папке `{meta.get('source')}`: кейс пропущен\n")
             continue
         answer = asyncio.run(pipeline_handle(
             _task(f"replay-{case_id}", task_file.read_text(encoding="utf-8")), deps))
-        md = _answer_md(answer)
+        md = _fenced(answer, _answer_md(answer))
         ref = f"сценарий {answer.scenario_id}" if answer.scenario_id else "без сценария"
         footer = (f"{ref}, путь {answer.path}; плейбук кейса {meta.get('playbook')}; "
                   f"расход ${answer.cost_usd:.3f}\n")
@@ -140,7 +158,7 @@ def replay_cases(cases: list[Path], source: Path, deps: Deps, out_dir: Path | No
     summary = out_dir / "summary.md"
     summary.write_text(f"# Прогон кейсов на VM, {out_dir.name}\n\n" + "\n".join(blocks),
                        encoding="utf-8")
-    return summary
+    return summary, skipped, total
 
 
 # --- запуск -------------------------------------------------------------------
@@ -215,9 +233,10 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if bad else 0
         from main import build_deps
         deps = build_deps(cfg)
-        summary = replay_cases(sorted(args.cases.glob("E*.md")), args.source, deps)
-        print(f"сводка: {summary}")
-        return 0
+        summary, skipped, total = _run_cases(sorted(args.cases.glob("E*.md")), args.source,
+                                             deps, None)
+        print(f"сводка: {summary}; пропущено кейсов: {skipped} из {total}")
+        return 1 if total == 0 or skipped == total else 0
 
 
 if __name__ == "__main__":

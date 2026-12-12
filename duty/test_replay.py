@@ -10,7 +10,7 @@ import _paths  # noqa: E402,F401
 from fixture_format import Fixture, load_fixture  # noqa: E402
 from journal_db import open_journal  # noqa: E402
 from pipeline import Deps  # noqa: E402
-from replay import Mismatch, replay_cases, replay_fixtures  # noqa: E402
+from replay import Mismatch, _isolated, _run_cases, replay_cases, replay_fixtures  # noqa: E402
 from test_agent_tools import make_cfg  # noqa: E402
 from test_pipeline import (NOW, SCENARIOS, FakeClient, StubAgent,  # noqa: E402
                            fixture_executor)
@@ -106,6 +106,51 @@ class ReplayTest(unittest.TestCase):
         blocks = re.split(r"(?m)^### (E\d+)\s*$", text)
         self.assertEqual([blocks[i] for i in range(1, len(blocks), 2)], ["E98", "E99"])
         self.assertTrue(score.chat_reply(blocks[4]))
+
+    def test_isolated_paths_are_under_temp(self):
+        tmp = self.root / "iso"
+        iso = _isolated(self.cfg, tmp)
+        for name in ("cases_dir", "fixes_dir", "journal_path"):
+            self.assertNotEqual(getattr(iso, name), getattr(self.cfg, name))
+            self.assertIn(tmp, Path(getattr(iso, name)).parents)
+
+    def test_fix_fixture_does_not_touch_real_fixes_dir(self):
+        iso = _isolated(self.cfg, self.root / "iso")
+        iso.cases_dir.mkdir(parents=True)
+        root = self.one_fixture_root("3-ps-zero.yaml")  # даёт правку (fix)
+        client = FakeClient(scenario_id="lesson-locked")
+
+        def make(fx):
+            d = self.deps(client, fx)
+            d.cfg = iso
+            return d
+        self.assertEqual(replay_fixtures(root, make), [])
+        self.assertEqual(list(iso.fixes_dir.glob("*.json")).__len__(), 1)
+        self.assertFalse(self.cfg.fixes_dir.exists() and any(self.cfg.fixes_dir.iterdir()))
+
+    def test_summary_fences_multiline_chat(self):
+        inbox = self.root / "inbox"
+        (inbox / "s").mkdir(parents=True)
+        (inbox / "s" / "task.md").write_text("x", encoding="utf-8")
+        case = self.root / "E90.md"
+        case.write_text('---\nid: E90\nsource: "s"\nplaybook: "p"\n---\n', encoding="utf-8")
+        agent_chat = "Бірінші жол.\nЕкінші жол."
+        from test_pipeline import agent_result
+        self.agent = StubAgent(agent_result(chat=agent_chat))
+        deps = self.deps(FakeClient(scenario_id=None), execute=lambda q, p: [])
+        summary = replay_cases([case], inbox, deps, out_dir=self.root / "o")
+        sys.path.insert(0, str(REPO / "eval"))
+        import score
+        text = summary.read_text(encoding="utf-8")
+        block = text.split("### E90", 1)[1]
+        self.assertEqual(score.chat_reply(block), agent_chat)
+
+    def test_all_cases_skipped_counts(self):
+        case = self.root / "E91.md"
+        case.write_text('---\nid: E91\nsource: "nope"\n---\n', encoding="utf-8")
+        deps = self.deps(FakeClient(), execute=lambda q, p: [])
+        _, skipped, total = _run_cases([case], self.root, deps, self.root / "o2")
+        self.assertEqual((skipped, total), (1, 1))
 
 
 if __name__ == "__main__":
