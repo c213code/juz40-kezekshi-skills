@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -20,6 +21,9 @@ from triage import cost
 MODEL = "claude-opus-5-5"
 MAX_ROWS = 20  # строк на каждый результат шага
 UNAVAILABLE = "второе мнение недоступно"
+MAX_REASONS = 5
+MAX_REASON_LEN = 300
+_TAG = re.compile(r"<\s*(/?)\s*data\s*>", re.I)
 
 SYSTEM = (
     "Ты второй ревьюер SQL-правки данных образовательной платформы. Код уже проверил "
@@ -49,7 +53,7 @@ class Opinion:
 
 def _fence(text: str) -> str:
     """Закрывающий тег внутри данных не должен выходить из ограждения."""
-    return text.replace("</data>", "<\\/data>").replace("<data>", "<\\data>")
+    return _TAG.sub(lambda m: f"<\\{m.group(1)}data>", text)
 
 
 def _results_text(results: dict) -> str:
@@ -96,6 +100,9 @@ def second_opinion(client, s: Scenario, outcome: int, stmts: list[Stmt], params:
         out = response.parsed_output
         if response.stop_reason == "refusal" or not isinstance(out, OpinionOut):
             return Opinion("stop", [UNAVAILABLE], spent)
-        return Opinion(out.verdict, list(out.reasons), spent)
+        reasons = [str(r)[:MAX_REASON_LEN] for r in out.reasons[:MAX_REASONS]]
+        if out.verdict != "ok" and not reasons:
+            reasons = ["без объяснения"]
+        return Opinion(out.verdict, reasons, spent)
     except Exception:  # noqa: BLE001 — любая ошибка API/разбора означает «мнения нет»
         return stop
