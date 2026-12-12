@@ -7,9 +7,11 @@
 --   2. \password kezekshi_fix                   (пароль — только в /etc/kezekshi/fixer.env на VM)
 --   3. python3 deploy/gen_fixer_grants.py > /tmp/grants.sql && psql -f /tmp/grants.sql
 --
--- Две сессии: рабочее подключение правки и EXPLAIN на ревью.
+-- Три сессии: рабочее подключение правки (выполнение и откат), проверка после правки
+-- и уборка старых копий; EXPLAIN на ревью идёт через одно из них. При лимите 2 уборка
+-- или проверка, совпавшая по времени с правкой, получала бы отказ подключения.
 
-CREATE ROLE kezekshi_fix LOGIN CONNECTION LIMIT 2
+CREATE ROLE kezekshi_fix LOGIN CONNECTION LIMIT 3
     NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
 
 ALTER ROLE kezekshi_fix SET statement_timeout = '10s';
