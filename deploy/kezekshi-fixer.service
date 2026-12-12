@@ -20,6 +20,10 @@ ProtectSystem=strict
 ProtectHome=true
 # Файлы правок только читает (группа kezekshi-fix, каталог 2750 владельца kezekshi).
 ReadOnlyPaths=/var/lib/kezekshi/fixes
+# Своё состояние: записи ревью, журнал сбросов кеша, неотправленные итоги (владелец kezekshi-fix, 0700).
+StateDirectory=kezekshi/fixer-state
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/kezekshi/fixer-state
 ReadWritePaths=/var/lib/kezekshi/fixer-state
 
 [Install]

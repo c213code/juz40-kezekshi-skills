@@ -33,6 +33,15 @@ class FixJob:
     platform_user_id: str | None
 
 
+class BadFixJob(Exception):
+    """Support выдал задание правки, которое не разбирается. `fix_id` есть — задание уже забрано,
+    ему нужен ответ-отказ, иначе оно зависнет в RUNNING/ROLLING_BACK."""
+
+    def __init__(self, fix_id: str | None, job: object, problem: str):
+        super().__init__(f"задание правки не разбирается: {problem}")
+        self.fix_id, self.job = fix_id, job
+
+
 class SupportClient:
     def __init__(self, base_url: str, token: str, http: httpx.Client):
         self._base = base_url.rstrip("/")
@@ -95,11 +104,27 @@ class SupportClient:
         r = self._request("POST", "/api/duty/fixes/claim")
         if r.status_code == 204:
             return None
-        d = r.json()
-        expected = d.get("expectedRows")
-        return FixJob(id=str(d["id"]), job=d["job"], kind=d.get("kind") or "sql",
-                      expected_rows=int(expected) if expected is not None else None,
-                      platform_user_id=d.get("platformUserId") or None)
+        try:
+            d = r.json()
+        except ValueError:
+            raise SupportError("POST /api/duty/fixes/claim: ответ не JSON") from None
+        fix_id = d.get("id") if isinstance(d, dict) else None
+        try:
+            expected = d.get("expectedRows")
+            if expected is not None and (not isinstance(expected, int) or isinstance(expected, bool)):
+                raise ValueError("expectedRows")
+            user = d.get("platformUserId")
+            if user is not None and not isinstance(user, str):
+                raise ValueError("platformUserId")
+            if not isinstance(fix_id, str) or not fix_id:
+                raise ValueError("id")
+            if d.get("job") not in ("review", "execute", "rollback") or d.get("kind") not in ("sql", "evict"):
+                raise ValueError("job/kind")
+            return FixJob(id=fix_id, job=d["job"], kind=d["kind"], expected_rows=expected,
+                          platform_user_id=user or None)
+        except (ValueError, AttributeError, TypeError) as e:
+            raise BadFixJob(fix_id if isinstance(fix_id, str) else None,
+                            d.get("job") if isinstance(d, dict) else None, str(e)) from None
 
     def post_review(self, fix_id: str, ok: bool, rows: int, warnings: list[str], refusal: str | None) -> None:
         self._request("POST", f"/api/duty/fixes/{quote(fix_id, safe='')}/review",

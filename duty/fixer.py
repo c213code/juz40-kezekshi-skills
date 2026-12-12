@@ -7,19 +7,26 @@
 - `review` — SQL-ревью правки: C1 разбор шаблона (`fix_sql`) → C2 план на основной базе в
   `BEGIN READ ONLY` и первичный ключ у каждой таблицы (`fix_plan`, `fix_exec.primary_key`) →
   C3 предпроверка на реплике (`fix_precheck`) → C4 второе мнение Opus (`fix_opinion`).
-  Первый отказ останавливает цепочку; «warn» второго мнения уходит в `warnings`.
+  Первый отказ останавливает цепочку; «warn» второго мнения уходит в `warnings`. Пройденное ревью
+  записывается в своё хранилище: fix_id → sha256 (SQL операторов, параметры без executor.*, число строк).
 - `execute` — подставить `executor.user_id` (платформенный id нажавшего дежурного) → C1 ещё раз →
+  сверка с записью ревью (нет записи или хеш другой — отказ) → копий этой правки в базе ещё нет →
   C3 ещё раз → лимит «не больше 20 правок за последний час» → C5 выполнение с резервными копиями
   и проверкой `fix.verify` на основной базе (только чтение).
 - `rollback` — откат по резервным копиям (`fix_exec.rollback_fix`), не позже 24 ч.
 
 Сброс кеша (`kind = "evict"`): ревью — ключ (`evict_problems`) и кеш из сценария; выполнение —
-ровно один вызов `evict()` в счёт того же лимита; откатить сброс нельзя.
+сверка с записью ревью, этот fix_id ещё не сбрасывали (журнал `evicts.jsonl`), лимит, ровно один
+вызов `evict()`; откатить сброс нельзя. Журнал сбросов на диске: из него лимит считает сбросы.
 
 SQL и таблицы берутся только из сценария своей копии репозитория (по `scenario_id`/`outcome` из
 файла правки `<fixes_dir>/<fix_id>.json`, группа `kezekshi-fix` его только читает). Из файла
 берутся лишь значения параметров, число строк и результаты шагов. Любой исход, в том числе
-сбой, уходит в Support отказом или результатом: молча задание не пропадает.
+сбой, уходит в Support отказом или результатом: что Support не принял, ложится в `outbox/`
+каталога состояния и отправляется из цикла заново, пока Support не примет (409 — уже принято).
+
+Каталог состояния (`KEZEKSHI_FIXER_STATE`, по умолчанию /var/lib/kezekshi/fixer-state, владелец
+kezekshi-fix, 0700): `reviewed/<fix_id>.json`, `evicts.jsonl`, `outbox/*.json`.
 
 Параллельно: отметка «жив» раз в 60 с и уборка копий старше 30 дней раз в сутки.
 """
@@ -27,12 +34,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import logging
+import os
 import re
 import signal
 import sys
-import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -51,16 +59,21 @@ from fix_precheck import QUERIES_ROOT, precheck  # noqa: E402
 from fix_sql import FixSqlError, param_kind, split_fix, stmt_problems  # noqa: E402
 from run_scenario import EXECUTOR_PLACEHOLDERS  # noqa: E402
 from scenario import Scenario, load  # noqa: E402
-from support import FixJob, SupportClient  # noqa: E402
+from support import BadFixJob, FixJob, SupportClient, SupportError  # noqa: E402
 
 log = logging.getLogger("kezekshi.fixer")
 
 RATE_LIMIT = 20
 RATE_WINDOW = timedelta(hours=1)
-POST_ATTEMPTS = 3
+DEFAULT_STATE_DIR = Path("/var/lib/kezekshi/fixer-state")
+CONNECT_TIMEOUT_S = 5
+SESSION_STATEMENT_TIMEOUT = "SET statement_timeout = '10s'"
 # Заглушка на время ревью: EXPLAIN и разбор требуют валидный uuid, настоящий id появится при «Выполнить».
 REVIEW_USER_ID = "00000000-0000-0000-0000-000000000000"
 NO_PLATFORM_USER = "у дежурного нет платформенного id (uuid) — /duty add"
+NOT_REVIEWED = "правка не проходила ревью процесса правок или изменилась после него"
+ALREADY_DONE = "эту правку уже выполняли"
+ALREADY_EVICTED = "этот сброс кеша уже выполняли"
 _FIX_ID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _SCENARIO_ID = re.compile(r"[a-z0-9-]+")
 
@@ -76,6 +89,7 @@ class FixerConfig:
     platform_token: str = field(repr=False)
     repo_root: Path
     fixes_dir: Path
+    state_dir: Path = DEFAULT_STATE_DIR
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "FixerConfig":
@@ -89,6 +103,7 @@ class FixerConfig:
             platform_token=_required(env, "PLATFORM_ADMIN_TOKEN"),
             repo_root=Path(_required(env, "KEZEKSHI_REPO")),
             fixes_dir=Path(_required(env, "KEZEKSHI_FIXES_DIR")),
+            state_dir=Path(env.get("KEZEKSHI_FIXER_STATE", "").strip() or DEFAULT_STATE_DIR),
         )
 
     @classmethod
@@ -101,9 +116,40 @@ class Refusal(Exception):
     """Правку (или откат) выполнять нельзя; причина уходит дежурному."""
 
 
-def _db_error(e: Exception) -> str:
-    # Текст ошибки базы не берём: в нём бывают значения строк (персональные данные).
+class DbFailed(Exception):
+    """Ошибка базы без её текста (в тексте бывают значения строк — персональные данные)."""
+
+
+def _db_error(e: BaseException) -> str:
     return getattr(e, "sqlstate", None) or type(e).__name__
+
+
+def pg_connect(dsn: str) -> Callable[[], Any]:
+    """Соединение с таймаутом подключения 5 с и statement_timeout 10 с на всю сессию (autocommit)."""
+    def connect():
+        import psycopg  # только на VM; тестам база не нужна
+        conn = psycopg.connect(dsn, connect_timeout=CONNECT_TIMEOUT_S, autocommit=True)
+        try:
+            conn.execute(SESSION_STATEMENT_TIMEOUT)
+        except BaseException:
+            conn.close()
+            raise
+        return conn
+    return connect
+
+
+def safe_executor(execute: Callable) -> Callable:
+    """Запросы на реплике: ошибка базы → только sqlstate. Свои QueryError (без данных) — как есть."""
+    from db import QueryError
+
+    def run(query_id: str, params: dict) -> list[dict]:
+        try:
+            return execute(query_id, params)
+        except QueryError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise DbFailed(f"ошибка базы {_db_error(e)}") from None
+    return run
 
 
 # --- база -----------------------------------------------------------------
@@ -143,6 +189,12 @@ class PgDb:
                         (since, ROLLBACK_PREFIX + "%"))
             return [r[0] for r in cur.fetchall()]
 
+    def has_backup(self, fix_id: str) -> bool:
+        with self._conn() as conn:
+            cur = conn.cursor()
+            cur.execute(f"SELECT 1 FROM {BACKUP_TABLE} WHERE fix_id = %s LIMIT 1", (fix_id,))
+            return cur.fetchone() is not None
+
     def execute(self, fix_id, stmts, params, expected, verify) -> ExecResult:
         from fix_exec import execute_fix
         with self._conn() as conn:
@@ -164,6 +216,88 @@ class PgDb:
             return cur.rowcount
 
 
+# --- состояние на диске -----------------------------------------------------
+
+def _write_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".part")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    tmp.replace(path)
+
+
+class State:
+    """Записи ревью, журнал сбросов кеша и неотправленные итоги."""
+
+    def __init__(self, root: Path):
+        self.root = Path(root)
+
+    # ревью
+    def save_review(self, fix_id: str, digest: str) -> None:
+        _write_atomic(self.root / "reviewed" / f"{fix_id}.json", json.dumps({"sha256": digest}) + "\n")
+
+    def review_digest(self, fix_id: str) -> str | None:
+        try:
+            return json.loads((self.root / "reviewed" / f"{fix_id}.json").read_text(encoding="utf-8"))["sha256"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    # сбросы кеша
+    def _evicts(self) -> list[dict]:
+        try:
+            lines = (self.root / "evicts.jsonl").read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            return []
+        out = []
+        for line in lines:
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                continue  # недописанная строка после сбоя питания
+        return out
+
+    def log_evict(self, fix_id: str, at: datetime) -> None:
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(self.root / "evicts.jsonl", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"fixId": fix_id, "at": at.isoformat()}) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+
+    def evicted(self, fix_id: str) -> bool:
+        return any(e.get("fixId") == fix_id for e in self._evicts())
+
+    def evicts_since(self, since: datetime) -> set[str]:
+        ids = set()
+        for e in self._evicts():
+            try:
+                if datetime.fromisoformat(e["at"]) >= since:
+                    ids.add(e["fixId"])
+            except (KeyError, TypeError, ValueError):
+                continue
+        return ids
+
+    # неотправленные итоги
+    def outbox_put(self, kind: str, fix_id: str, body: dict, now: datetime) -> None:
+        name = f"{now.strftime('%Y%m%dT%H%M%S%f')}-{kind}-{fix_id}.json"
+        _write_atomic(self.root / "outbox" / name, json.dumps({"kind": kind, "id": fix_id, "body": body},
+                                                              ensure_ascii=False) + "\n")
+
+    def outbox(self) -> list[Path]:
+        return sorted((self.root / "outbox").glob("*.json"))
+
+
+def review_digest(stmts: list, params: dict[str, str], executor_keys: set[str], expected_rows: int) -> str:
+    """sha256 того, что одобрило ревью: SQL операторов, параметры без executor.*, число строк."""
+    doc = {"sql": [st.sql for st in stmts],
+           "params": {k: str(v) for k, v in sorted(params.items()) if k not in executor_keys},
+           "expected_rows": expected_rows}
+    return hashlib.sha256(json.dumps(doc, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 # --- одно задание -----------------------------------------------------------
 
 def repo_scenario_loader(repo_root: Path) -> Callable[[str], Scenario]:
@@ -180,30 +314,33 @@ def repo_scenario_loader(repo_root: Path) -> Callable[[str], Scenario]:
     return load_scenario
 
 
+def _executor_keys(fix: Any) -> set[str]:
+    return {k for k, ref in fix.params.items() if ref in EXECUTOR_PLACEHOLDERS}
+
+
 class Fixer:
     """Обработка заданий. Все вызовы синхронные: цикл зовёт `handle` в потоке."""
 
-    def __init__(self, *, fixes_dir: Path, load_scenario: Callable[[str], Scenario],
+    def __init__(self, *, fixes_dir: Path, state_dir: Path, load_scenario: Callable[[str], Scenario],
                  write_tables: Callable[[], set], db: Any, ro_execute: Callable, opinion: Callable,
                  evict: Callable[[str], int], support: Any, now: Callable[[], datetime],
-                 queries_root: Path = QUERIES_ROOT, sleep: Callable[[float], None] = time.sleep):
+                 queries_root: Path = QUERIES_ROOT):
         self.fixes_dir = Path(fixes_dir)
+        self.state = State(state_dir)
         self.load_scenario = load_scenario
         self.write_tables = write_tables
         self.db = db
-        self.ro_execute = ro_execute
+        self.ro_execute = safe_executor(ro_execute)
         self.opinion = opinion
         self.evict = evict
         self.support = support
         self.now = now
         self.queries_root = Path(queries_root)
-        self.sleep = sleep
-        self._local: list[tuple[datetime, str]] = []  # свои правки и сбросы кеша (сбросов в копиях нет)
 
     # --- вход ---
 
     def handle(self, job: FixJob) -> None:
-        """Одно задание; итог всегда уходит в Support."""
+        """Одно задание; итог всегда уходит в Support (или в outbox до приёма)."""
         try:
             if job.job == "review":
                 self._review(job)
@@ -212,32 +349,73 @@ class Fixer:
             elif job.job == "rollback":
                 self._rollback(job)
             else:
-                self._result(job, ExecResult(False, 0, f"неизвестное задание {job.job!r}"))
+                log.error("правка %s: неизвестное задание %r", job.id, job.job)
         except Exception as e:  # noqa: BLE001 — сбой не должен оставить задание без ответа
-            log.exception("правка %s (%s): сбой", job.id, job.job)
-            name = type(e).__name__
-            if job.job == "review":
-                self._post(self.support.post_review, job.id, False, 0, [], f"сбой проверки ({name})")
-            else:
-                self._post(self.support.post_result, job.id, False, 0, "",
-                           f"сбой процесса правок ({name}): проверь вручную, выполнилось ли действие", job.job)
+            # Без трассировки и текста: в ошибках базы бывают значения строк.
+            log.error("правка %s (%s): сбой %s", job.id, job.job, _db_error(e))
+            self.fail(job.id, job.job, f"сбой ({_db_error(e)})")
 
-    def _post(self, fn: Callable, *args) -> None:
-        for attempt in range(POST_ATTEMPTS):
+    def fail(self, fix_id: str, job: str, what: str) -> None:
+        """Отказ по забранному заданию (в том числе неразобранному ответу claim)."""
+        if job == "review":
+            self._send("review", fix_id, {"ok": False, "rows": 0, "warnings": [],
+                                          "refusal": f"{what}: проверка не завершена"})
+        elif job in ("execute", "rollback"):
+            self._send("result", fix_id, {"job": job, "ok": False, "rows": 0, "verifyText": "",
+                                          "reason": f"{what}: проверь вручную, выполнилось ли действие"})
+        else:
+            log.error("правка %s: задание %r не разобрано, ответить некуда", fix_id, job)
             try:
-                fn(*args)
-                return
+                self.support.notify("owner", f"Процесс правок: задание {fix_id} не разобрано, проверь вручную")
             except Exception as e:  # noqa: BLE001
-                log.warning("Support не принял итог правки (попытка %d): %s", attempt + 1, e)
-                if attempt + 1 < POST_ATTEMPTS:
-                    self.sleep(2 ** attempt)
-        log.error("итог правки %s не доставлен в Support", args[0] if args else "?")
+                log.warning("сигнал владельцу не ушёл: %s", _db_error(e))
+
+    def _deliver(self, kind: str, fix_id: str, body: dict) -> None:
+        if kind == "review":
+            self.support.post_review(fix_id, body["ok"], body["rows"], body["warnings"], body["refusal"])
+        else:
+            self.support.post_result(fix_id, body["ok"], body["rows"], body["verifyText"], body["reason"],
+                                     body["job"])
+
+    def _send(self, kind: str, fix_id: str, body: dict) -> None:
+        """Одна попытка; не принято — в outbox (повтор из цикла)."""
+        try:
+            self._deliver(kind, fix_id, body)
+            return
+        except SupportError as e:
+            if e.status == 409:  # переход уже применён
+                return
+            log.warning("Support не принял итог правки %s: %s — в outbox", fix_id, e)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Support не принял итог правки %s: %s — в outbox", fix_id, type(e).__name__)
+        self.state.outbox_put(kind, fix_id, body, self.now())
+
+    def flush_outbox(self) -> int:
+        """Отправить неотправленное по порядку; первая неудача останавливает до следующего раза."""
+        sent = 0
+        for path in self.state.outbox():
+            try:
+                item = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                log.error("outbox: файл %s не читается, пропущен", path.name)
+                continue
+            try:
+                self._deliver(item["kind"], item["id"], item["body"])
+            except SupportError as e:
+                if e.status != 409:
+                    return sent
+            except Exception:  # noqa: BLE001
+                return sent
+            path.unlink(missing_ok=True)
+            sent += 1
+        return sent
 
     def _review_out(self, job: FixJob, ok: bool, rows: int, warnings: list[str], refusal: str | None) -> None:
-        self._post(self.support.post_review, job.id, ok, rows, warnings, refusal)
+        self._send("review", job.id, {"ok": ok, "rows": rows, "warnings": list(warnings), "refusal": refusal})
 
     def _result(self, job: FixJob, res: ExecResult, verify_text: str = "") -> None:
-        self._post(self.support.post_result, job.id, res.ok, res.rows, verify_text, res.reason, job.job)
+        self._send("result", job.id, {"job": job.job, "ok": res.ok, "rows": res.rows,
+                                      "verifyText": verify_text, "reason": res.reason})
 
     # --- общее ---
 
@@ -265,7 +443,7 @@ class Fixer:
 
     def _params(self, fix: Any, raw: dict, user_id: str) -> dict[str, str]:
         """Значения из файла; заглушка `<executor.user_id>` → `user_id`, и только там, где её ставит сценарий."""
-        executor_keys = {k for k, ref in fix.params.items() if ref in EXECUTOR_PLACEHOLDERS}
+        executor_keys = _executor_keys(fix)
         placeholders = set(EXECUTOR_PLACEHOLDERS.values())
         params: dict[str, str] = {}
         for key, value in raw.items():
@@ -297,17 +475,15 @@ class Fixer:
         return pc
 
     def _limit(self, job: FixJob) -> None:
-        """Не больше RATE_LIMIT правок за час: копии в базе плюс свои действия (сбросы кеша копий не оставляют)."""
-        now = self.now()
-        since = now - RATE_WINDOW
-        self._local = [(t, i) for t, i in self._local if t >= since]
-        ids = set(self.db.recent_fix_ids(since)) | {i for _, i in self._local}
+        """Не больше RATE_LIMIT правок за час: правки — по копиям в базе, сбросы кеша — по журналу сбросов."""
+        since = self.now() - RATE_WINDOW
+        ids = set(self.db.recent_fix_ids(since)) | self.state.evicts_since(since)
         if len(ids) >= RATE_LIMIT:
             try:
                 self.support.notify("owner", f"Процесс правок: за последний час уже {len(ids)} правок, "
                                              f"правка {job.id} отклонена (лимит {RATE_LIMIT} в час)")
             except Exception as e:  # noqa: BLE001 — отказ дежурному важнее сигнала
-                log.warning("сигнал владельцу о лимите не ушёл: %s", e)
+                log.warning("сигнал владельцу о лимите не ушёл: %s", type(e).__name__)
             raise Refusal(f"лимит {RATE_LIMIT} правок в час исчерпан, владелец получил сигнал")
 
     def _evict_key(self, data: dict, outcome: Any) -> str:
@@ -323,21 +499,26 @@ class Fixer:
             raise Refusal(f"кеш ключа {got} не совпадает с кешем сценария {want}")
         return key
 
+    def _check_reviewed(self, job: FixJob, digest: str) -> None:
+        if self.state.review_digest(job.id) != digest:
+            raise Refusal(NOT_REVIEWED)
+
     # --- задания ---
 
     def _review(self, job: FixJob) -> None:
         try:
-            rows, warnings = self._review_checks(job)
+            rows, warnings, digest = self._review_checks(job)
         except Refusal as e:
             self._review_out(job, False, 0, [], str(e))
             return
+        self.state.save_review(job.id, digest)  # до ответа: «Выполнить» появится только после записи
         self._review_out(job, True, rows, warnings, None)
 
-    def _review_checks(self, job: FixJob) -> tuple[int, list[str]]:
+    def _review_checks(self, job: FixJob) -> tuple[int, list[str], str]:
         data, s, outcome = self._load(job)
         if job.kind == "evict":
-            self._evict_key(data, outcome)
-            return 0, []
+            key = self._evict_key(data, outcome)
+            return 0, [], review_digest([], {"key": key}, set(), data["expected_rows"])
         fix = outcome.fix
         if fix is None:
             raise Refusal("у исхода сценария нет раздела fix")
@@ -355,17 +536,23 @@ class Fixer:
             if problems:
                 raise Refusal("; ".join(problems))
             plans.append(info)
-        pc = self._c3(s, data["outcome"], data, data["params"])           # C3
+        pc = self._c3(s, data["outcome"], data, params)                   # C3 (те же params, что при выполнении)
         op = self.opinion(s, data["outcome"], stmts, data["params"], plans, data.get("results") or {})  # C4
         if op.verdict == "stop":
             raise Refusal("второе мнение: " + "; ".join(op.reasons))
-        return pc.expected, list(op.reasons) if op.verdict == "warn" else []
+        digest = review_digest(stmts, params, _executor_keys(fix), data["expected_rows"])
+        return pc.expected, list(op.reasons) if op.verdict == "warn" else [], digest
 
     def _execute(self, job: FixJob) -> None:
         try:
+            if job.expected_rows is None:
+                raise Refusal("Support не прислал число строк правки")
             data, s, outcome = self._load(job)
             if job.kind == "evict":
                 key = self._evict_key(data, outcome)
+                self._check_reviewed(job, review_digest([], {"key": key}, set(), data["expected_rows"]))
+                if self.state.evicted(job.id):
+                    raise Refusal(ALREADY_EVICTED)
                 self._limit(job)
                 self._run_evict(job, key)
                 return
@@ -377,12 +564,14 @@ class Fixer:
                 raise Refusal("у исхода сценария нет раздела fix")
             params = self._params(fix, data["params"], user)
             stmts = self._c1(fix, params)                                 # C1 ещё раз
+            self._check_reviewed(job, review_digest(stmts, params, _executor_keys(fix), data["expected_rows"]))
+            if self.db.has_backup(job.id):
+                raise Refusal(ALREADY_DONE)
             self._c3(s, data["outcome"], data, params)                    # C3 ещё раз
             self._limit(job)
         except Refusal as e:
             self._result(job, ExecResult(False, 0, str(e)))
             return
-        self._local.append((self.now(), job.id))
         res = self.db.execute(job.id, stmts, params, data["expected_rows"],
                               lambda: self.db.verify(fix.verify, params))
         if not res.ok:
@@ -394,7 +583,7 @@ class Fixer:
             self._result(job, res, f"проверка: {len(res.verify)} строк")
 
     def _run_evict(self, job: FixJob, key: str) -> None:
-        self._local.append((self.now(), job.id))  # запрос мог дойти до Redis даже при ошибке
+        self.state.log_evict(job.id, self.now())  # до вызова: запрос мог дойти до Redis даже при ошибке
         try:
             status = self.evict(key)
         except Exception as e:  # noqa: BLE001 — без повтора: второй вызов = второй Redis KEYS
@@ -432,7 +621,7 @@ async def _every(stop: asyncio.Event, seconds: float, name: str, fn: Callable[[]
         try:
             await asyncio.to_thread(fn)
         except Exception as e:  # noqa: BLE001 — побочная задача не роняет процесс
-            log.warning("%s: %s", name, e)
+            log.warning("%s: %s", name, _db_error(e))
         await _sleep(stop, seconds)
         if stop.is_set():
             return
@@ -444,7 +633,6 @@ def build_fixer(cfg: FixerConfig, support: SupportClient, platform_http: Any) ->
 
     import anthropic
 
-    from agent_tools import _psycopg_connect
     from db import make_executor
     from evict import evict
     from fix_opinion import second_opinion
@@ -454,10 +642,10 @@ def build_fixer(cfg: FixerConfig, support: SupportClient, platform_http: Any) ->
     scenarios = repo / "kezekshi" / "references" / "scenarios"
     client = anthropic.Anthropic(api_key=cfg.anthropic_api_key)
     return Fixer(
-        fixes_dir=cfg.fixes_dir, load_scenario=repo_scenario_loader(repo),
+        fixes_dir=cfg.fixes_dir, state_dir=cfg.state_dir, load_scenario=repo_scenario_loader(repo),
         write_tables=lambda: read_write_tables(scenarios / "write-tables.txt"),
-        db=PgDb(_psycopg_connect(cfg.rw_dsn), queries),
-        ro_execute=make_executor(_psycopg_connect(cfg.ro_dsn), queries),
+        db=PgDb(pg_connect(cfg.rw_dsn), queries),
+        ro_execute=make_executor(pg_connect(cfg.ro_dsn), queries),
         opinion=partial(second_opinion, client),
         evict=lambda key: evict(platform_http, cfg.platform_url, cfg.platform_token, key),
         support=support, now=lambda: datetime.now(timezone.utc), queries_root=queries)
@@ -466,7 +654,10 @@ def build_fixer(cfg: FixerConfig, support: SupportClient, platform_http: Any) ->
 async def fixer_loop(cfg: FixerConfig | None, support: Any, stop: asyncio.Event, *, fixer: Fixer | None = None,
                      idle: float = 5.0, heartbeat_every: float = 60.0, cleanup_every: float = 86400.0,
                      backoff_start: float = 1.0, backoff_max: float = 60.0) -> None:
-    """Один поток заданий, по одному. `fixer` передают тесты; без него собирается из `cfg` (`build_fixer`)."""
+    """Один поток заданий, по одному. `fixer` передают тесты; без него собирается из `cfg` (`build_fixer`).
+
+    Перед каждым забором — повтор неотправленных итогов: новое задание не берём, пока outbox не пуст.
+    """
     platform_http = None
     if fixer is None:
         import httpx
@@ -479,7 +670,16 @@ async def fixer_loop(cfg: FixerConfig | None, support: Any, stop: asyncio.Event,
     try:
         while not stop.is_set():
             try:
-                job = await asyncio.to_thread(support.claim_fix)
+                await asyncio.to_thread(fixer.flush_outbox)
+                if fixer.state.outbox():
+                    raise RuntimeError("Support не принимает итоги правок")
+                try:
+                    job = await asyncio.to_thread(support.claim_fix)
+                except BadFixJob as e:
+                    log.error("claim: %s", e)
+                    if e.fix_id:
+                        await asyncio.to_thread(fixer.fail, e.fix_id, e.job, "задание не разобрано")
+                    continue
                 if job is None:
                     delay = backoff_start
                     await _sleep(stop, idle)

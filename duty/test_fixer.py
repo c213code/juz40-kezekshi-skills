@@ -77,7 +77,10 @@ class FakeDb:
         return self.pk
 
     def recent_fix_ids(self, since):
-        return list(self.recent)
+        return list(self.recent) + [e[0] for e in self.executed]
+
+    def has_backup(self, fix_id):
+        return any(e[0] == fix_id for e in self.executed)
 
     def execute(self, fix_id, stmts, params, expected, verify):
         if self.exec_error:
@@ -103,14 +106,21 @@ class FakeSupport:
     def __init__(self, jobs=()):
         self.jobs = list(jobs)
         self.reviews, self.results, self.notes, self.beats = [], [], [], 0
+        self.error = None  # исключение, которым Support отвечает на итоги
+
+    def _maybe_fail(self):
+        if self.error is not None:
+            raise self.error
 
     def claim_fix(self):
         return self.jobs.pop(0) if self.jobs else None
 
     def post_review(self, fix_id, ok, rows, warnings, refusal):
+        self._maybe_fail()
         self.reviews.append({"id": fix_id, "ok": ok, "rows": rows, "warnings": list(warnings), "refusal": refusal})
 
     def post_result(self, fix_id, ok, rows, verify_text, reason, job):
+        self._maybe_fail()
         self.results.append({"id": fix_id, "job": job, "ok": ok, "rows": rows, "verifyText": verify_text,
                              "reason": reason})
 
@@ -126,7 +136,9 @@ class Env:
 
     def __init__(self, data=None, scenario=None, opinion=None, **db):
         self.tmp = tempfile.TemporaryDirectory()
-        self.fixes = Path(self.tmp.name)
+        self.fixes = Path(self.tmp.name) / "fixes"
+        self.fixes.mkdir()
+        self.state = Path(self.tmp.name) / "state"
         self.write(data if data is not None else fix_file())
         self.db = FakeDb(**db)
         self.ro = FakeExec()
@@ -136,7 +148,7 @@ class Env:
         self.opinion = opinion or Opinion("ok", [], 0.1)
         s = scenario or load(SCENARIO)
         self.fixer = fx.Fixer(
-            fixes_dir=self.fixes, load_scenario=lambda sid: s, write_tables=lambda: {
+            fixes_dir=self.fixes, state_dir=self.state, load_scenario=lambda sid: s, write_tables=lambda: {
                 "student_streaks", "student_streak_days", "student_streak_waivers"},
             db=self.db, ro_execute=self.ro, opinion=self._opinion, evict=self._evict,
             support=self.support, now=lambda: NOW)
@@ -151,6 +163,11 @@ class Env:
     def _evict(self, key):
         self.evicted.append(key)
         return 200
+
+    def reviewed(self, kind="sql", expected=3):
+        """Ревью проходит и пишет запись; «Выполнить» без неё отказывает."""
+        self.fixer.handle(job(kind=kind, expected=expected))
+        assert self.support.reviews[-1]["ok"], self.support.reviews[-1]
 
     def close(self):
         self.tmp.cleanup()
@@ -257,6 +274,13 @@ class ExecuteTest(unittest.TestCase):
     def setUp(self):
         self.env = Env()
         self.addCleanup(self.env.close)
+        self.env.reviewed()
+
+    def mk(self, **db):
+        env = Env(**db)
+        self.addCleanup(env.close)
+        env.reviewed()
+        return env
 
     def test_execute_substitutes_platform_user(self):
         self.env.fixer.handle(job(j="execute"))
@@ -265,7 +289,12 @@ class ExecuteTest(unittest.TestCase):
         self.assertEqual(self.env.support.results, [
             {"id": FIX_ID, "job": "execute", "ok": True, "rows": 3, "verifyText": "проверка: 1 строк", "reason": ""}])
         self.assertEqual(self.env.db.verified[0][0], "streak-last-break")
-        self.assertEqual(len(self.env.ro.calls), 1)  # C3 ещё раз
+        self.assertEqual(len(self.env.ro.calls), 2)  # C3 на ревью и ещё раз перед выполнением
+
+    def test_review_and_execute_pass_same_params_to_precheck(self):
+        self.env.fixer.handle(job(j="execute"))
+        (_, at_review), (_, at_execute) = self.env.ro.calls
+        self.assertEqual(at_review, at_execute)
 
     def test_missing_platform_user_refused(self):
         for user in (None, "", "12345"):
@@ -275,9 +304,53 @@ class ExecuteTest(unittest.TestCase):
             self.assertIn("платформенн", r["reason"])
         self.assertEqual(self.env.db.executed, [])
 
-    def test_twenty_first_fix_refused(self):
-        env = Env(recent=[f"f{i}" for i in range(20)])
+    def test_expected_rows_none_refused(self):
+        self.env.fixer.handle(job(j="execute", expected=None))
+        self.assertFalse(self.env.support.results[-1]["ok"])
+        self.assertEqual(self.env.db.executed, [])
+
+    def test_execute_without_review_refused(self):
+        env = Env()
         self.addCleanup(env.close)
+        env.fixer.handle(job(j="execute"))
+        self.assertEqual(env.support.results[-1]["reason"], fx.NOT_REVIEWED)
+        self.assertEqual(env.db.executed, [])
+
+    def test_failed_review_leaves_no_record(self):
+        env = Env()
+        self.addCleanup(env.close)
+        env.ro.total = 5
+        env.fixer.handle(job())
+        self.assertFalse(env.support.reviews[-1]["ok"])
+        env.ro.total = 3
+        env.fixer.handle(job(j="execute"))
+        self.assertEqual(env.support.results[-1]["reason"], fx.NOT_REVIEWED)
+
+    def test_params_changed_after_review_refused(self):
+        data = fix_file()
+        data["params"]["restore_to"] = "17"
+        self.env.write(data)
+        self.env.fixer.handle(job(j="execute"))
+        self.assertEqual(self.env.support.results[-1]["reason"], fx.NOT_REVIEWED)
+        self.assertEqual(self.env.db.executed, [])
+
+    def test_scenario_sql_changed_after_review_refused(self):
+        s = load(SCENARIO)
+        outs = list(s.outcomes)
+        outs[OUTCOME] = dataclasses.replace(outs[OUTCOME], fix=dataclasses.replace(
+            outs[OUTCOME].fix, sql=outs[OUTCOME].fix.sql.replace("version = version + 1", "version = version + 2")))
+        self.env.fixer.load_scenario = lambda sid: dataclasses.replace(s, outcomes=outs)
+        self.env.fixer.handle(job(j="execute"))
+        self.assertEqual(self.env.support.results[-1]["reason"], fx.NOT_REVIEWED)
+
+    def test_second_execute_refused(self):
+        self.env.fixer.handle(job(j="execute"))
+        self.env.fixer.handle(job(j="execute"))
+        self.assertEqual(self.env.support.results[-1]["reason"], fx.ALREADY_DONE)
+        self.assertEqual(len(self.env.db.executed), 1)
+
+    def test_twenty_first_fix_refused(self):
+        env = self.mk(recent=[f"f{i}" for i in range(20)])
         env.fixer.handle(job(j="execute"))
         r = env.support.results[-1]
         self.assertFalse(r["ok"])
@@ -286,17 +359,16 @@ class ExecuteTest(unittest.TestCase):
         self.assertEqual([to for to, _ in env.support.notes], ["owner"])
 
     def test_twentieth_fix_allowed(self):
-        env = Env(recent=[f"f{i}" for i in range(19)])
-        self.addCleanup(env.close)
+        env = self.mk(recent=[f"f{i}" for i in range(19)])
         env.fixer.handle(job(j="execute"))
         self.assertTrue(env.support.results[-1]["ok"])
 
-    def test_local_counter_adds_to_db_count(self):
-        env = Env(recent=[f"f{i}" for i in range(19)])
-        self.addCleanup(env.close)
-        env.fixer.handle(job(kind="sql", j="execute"))  # 20-я (своя, база её ещё не видит в фейке)
-        env.fixer.handle(job(kind="sql", j="execute"))
-        self.assertFalse(env.support.results[-1]["ok"])
+    def test_evict_log_counts_toward_sql_limit(self):
+        env = self.mk(recent=[f"f{i}" for i in range(19)])
+        env.fixer.state.log_evict("e1", NOW - timedelta(minutes=5))
+        env.fixer.state.log_evict("e0", NOW - timedelta(hours=2))  # вне окна
+        env.fixer.handle(job(j="execute"))
+        self.assertIn("лимит", env.support.results[-1]["reason"])
 
     def test_precheck_changed_before_execute(self):
         self.env.ro.total = 4
@@ -305,22 +377,93 @@ class ExecuteTest(unittest.TestCase):
         self.assertEqual((r["ok"], r["reason"]), (False, "данные изменились: было 3, сейчас 4"))
         self.assertEqual(self.env.db.executed, [])
 
+    def test_precheck_db_error_shows_sqlstate_only(self):
+        class DbErr(Exception):
+            sqlstate = "57014"
+
+        def boom(query_id, params):
+            raise DbErr("значение строки ученика b@example.com")
+        self.env.fixer.ro_execute = fx.safe_executor(boom)
+        self.env.fixer.handle(job(j="execute"))
+        reason = self.env.support.results[-1]["reason"]
+        self.assertIn("57014", reason)
+        self.assertNotIn("example.com", reason)
+
     def test_exec_refusal_posted(self):
-        env = Env(exec_result=ExecResult(False, 5, "изменилось бы 5 строк вместо 3", []))
-        self.addCleanup(env.close)
+        env = self.mk(exec_result=ExecResult(False, 5, "изменилось бы 5 строк вместо 3", []))
         env.fixer.handle(job(j="execute"))
         r = env.support.results[-1]
         self.assertEqual((r["ok"], r["rows"], r["reason"]), (False, 5, "изменилось бы 5 строк вместо 3"))
 
     def test_execute_posts_result_on_exception(self):
-        env = Env(exec_error=RuntimeError("сеть"))
-        self.addCleanup(env.close)
-        with self.assertLogs("kezekshi.fixer", "ERROR"):
+        env = self.mk(exec_error=RuntimeError("сеть b@example.com"))
+        with self.assertLogs("kezekshi.fixer", "ERROR") as logs:
             env.fixer.handle(job(j="execute"))
         r = env.support.results[-1]
         self.assertFalse(r["ok"])
         self.assertIn("RuntimeError", r["reason"])
         self.assertEqual(r["job"], "execute")
+        self.assertNotIn("example.com", "\n".join(logs.output))
+
+
+class OutboxTest(unittest.TestCase):
+    def setUp(self):
+        self.env = Env()
+        self.addCleanup(self.env.close)
+
+    def test_undelivered_review_goes_to_outbox_and_is_resent(self):
+        from support import SupportError
+        self.env.support.error = SupportError("HTTP 502", 502)
+        self.env.fixer.handle(job())
+        self.assertEqual(len(self.env.fixer.state.outbox()), 1)
+        self.assertEqual(self.env.fixer.flush_outbox(), 0)  # всё ещё 502 — лежит
+        self.assertEqual(len(self.env.fixer.state.outbox()), 1)
+        self.env.support.error = None
+        self.assertEqual(self.env.fixer.flush_outbox(), 1)
+        self.assertEqual(self.env.fixer.state.outbox(), [])
+        self.assertTrue(self.env.support.reviews[-1]["ok"])
+
+    def test_409_counts_as_delivered(self):
+        from support import SupportError
+        self.env.support.error = SupportError("HTTP 409", 409)
+        self.env.fixer.handle(job(j="rollback"))
+        self.assertEqual(self.env.fixer.state.outbox(), [])
+
+    def test_outbox_result_keeps_job(self):
+        self.env.support.error = ConnectionError("нет сети")
+        self.env.fixer.handle(job(j="rollback"))
+        self.env.support.error = None
+        self.env.fixer.flush_outbox()
+        self.assertEqual(self.env.support.results[-1]["job"], "rollback")
+
+    def test_bad_claim_with_id_posts_failed_result(self):
+        from support import BadFixJob
+
+        class Claims(FakeSupport):
+            def __init__(self):
+                super().__init__()
+                self.n = 0
+
+            def claim_fix(self):
+                self.n += 1
+                if self.n == 1:
+                    raise BadFixJob(FIX_ID, "execute", "kind")
+                return None
+        support = Claims()
+        self.env.fixer.support = support
+
+        async def run():
+            stop = asyncio.Event()
+
+            async def stopper():
+                while not support.results:
+                    await asyncio.sleep(0.01)
+                stop.set()
+            await asyncio.gather(fx.fixer_loop(None, support, stop, fixer=self.env.fixer, idle=0.01), stopper())
+        with self.assertLogs("kezekshi.fixer", "ERROR"):
+            asyncio.run(asyncio.wait_for(run(), 5))
+        r = support.results[0]
+        self.assertEqual((r["id"], r["job"], r["ok"]), (FIX_ID, "execute", False))
 
 
 class RollbackTest(unittest.TestCase):
@@ -381,26 +524,85 @@ class EvictTest(unittest.TestCase):
         env.fixer.handle(job(kind="evict", expected=0))
         self.assertIn("кеш", env.support.reviews[-1]["refusal"])
 
+    def reviewed(self, **kw):
+        env = self.env(**kw)
+        env.reviewed(kind="evict", expected=0)
+        return env
+
     def test_evict_execute_one_call(self):
-        env = self.env()
+        env = self.reviewed()
         env.fixer.handle(job(kind="evict", j="execute", expected=0))
         self.assertEqual(env.evicted, [EVICT_KEY])
         self.assertEqual(env.support.results[-1], {"id": FIX_ID, "job": "execute", "ok": True, "rows": 0,
                                                    "verifyText": "кеш сброшен", "reason": ""})
 
+    def test_evict_without_review_refused(self):
+        env = self.env()
+        env.fixer.handle(job(kind="evict", j="execute", expected=0))
+        self.assertEqual(env.support.results[-1]["reason"], fx.NOT_REVIEWED)
+        self.assertEqual(env.evicted, [])
+
+    def test_evict_key_changed_after_review_refused(self):
+        env = self.reviewed()
+        env.write(evict_file("lessonCache::55555555-5555-5555-5555-555555555555"))
+        env.fixer.handle(job(kind="evict", j="execute", expected=0))
+        self.assertEqual(env.support.results[-1]["reason"], fx.NOT_REVIEWED)
+        self.assertEqual(env.evicted, [])
+
+    def test_second_evict_refused_even_after_restart(self):
+        env = self.reviewed()
+        env.fixer.handle(job(kind="evict", j="execute", expected=0))
+        env.fixer.state = fx.State(env.state)  # новый процесс читает тот же журнал
+        env.fixer.handle(job(kind="evict", j="execute", expected=0))
+        self.assertEqual(env.support.results[-1]["reason"], fx.ALREADY_EVICTED)
+        self.assertEqual(env.evicted, [EVICT_KEY])
+
+    def test_evict_log_is_durable_and_counted(self):
+        env = self.reviewed(recent=[f"f{i}" for i in range(19)])
+        fx.State(env.state).log_evict("other", NOW - timedelta(minutes=1))
+        env.fixer.handle(job(kind="evict", j="execute", expected=0))
+        self.assertIn("лимит", env.support.results[-1]["reason"])
+        self.assertEqual(env.evicted, [])
+
     def test_evict_counts_toward_limit(self):
-        env = self.env(recent=[f"f{i}" for i in range(20)])
+        env = self.reviewed(recent=[f"f{i}" for i in range(20)])
         env.fixer.handle(job(kind="evict", j="execute", expected=0))
         self.assertFalse(env.support.results[-1]["ok"])
         self.assertEqual(env.evicted, [])
         self.assertEqual([to for to, _ in env.support.notes], ["owner"])
 
     def test_evict_http_error_posted(self):
-        env = self.env()
+        env = self.reviewed()
         env.fixer.evict = lambda key: 503
         env.fixer.handle(job(kind="evict", j="execute", expected=0))
         r = env.support.results[-1]
         self.assertEqual((r["ok"], r["reason"]), (False, "платформа ответила HTTP 503"))
+        self.assertTrue(env.fixer.state.evicted(FIX_ID))  # попытка записана: повтор только вручную
+
+
+class ConnectTest(unittest.TestCase):
+    def test_pg_connect_timeouts(self):
+        from unittest import mock
+        calls, executed = [], []
+
+        class Conn:
+            def execute(self, sql):
+                executed.append(sql)
+
+            def close(self):
+                pass
+        fake = mock.MagicMock()
+        fake.connect = lambda dsn, **kw: calls.append((dsn, kw)) or Conn()
+        with mock.patch.dict(sys.modules, {"psycopg": fake}):
+            fx.pg_connect("host=db")()
+        self.assertEqual(calls, [("host=db", {"connect_timeout": 5, "autocommit": True})])
+        self.assertEqual(executed, ["SET statement_timeout = '10s'"])
+
+    def test_state_dir_config(self):
+        base = {"SUPPORT_URL": "u", "SUPPORT_FIXER_TOKEN": "t", "RW_DSN": "d", "RO_DSN": "d", "ANTHROPIC_API_KEY": "k",
+                "PLATFORM_URL": "p", "PLATFORM_ADMIN_TOKEN": "t", "KEZEKSHI_REPO": "/r", "KEZEKSHI_FIXES_DIR": "/f"}
+        self.assertEqual(fx.FixerConfig.from_env(base).state_dir, Path("/var/lib/kezekshi/fixer-state"))
+        self.assertEqual(fx.FixerConfig.from_env(dict(base, KEZEKSHI_FIXER_STATE="/s")).state_dir, Path("/s"))
 
 
 class LoopTest(unittest.TestCase):
@@ -463,6 +665,14 @@ class SupportFixTest(unittest.TestCase):
         self.assertEqual(seen, {"url": "https://support.example.com/api/duty/fixes/claim", "auth": "Bearer fixtok"})
         self.assertEqual(got, FixJob(FIX_ID, "execute", "sql", 3, DUTY))
 
+    def test_claim_fix_unparsable_raises_with_id(self):
+        from support import BadFixJob
+        c = self.client(lambda r: httpx.Response(200, json={"id": FIX_ID, "job": "execute", "kind": "weird",
+                                                            "expectedRows": 3, "platformUserId": DUTY}))
+        with self.assertRaises(BadFixJob) as cm:
+            c.claim_fix()
+        self.assertEqual((cm.exception.fix_id, cm.exception.job), (FIX_ID, "execute"))
+
     def test_claim_fix_204(self):
         self.assertIsNone(self.client(lambda r: httpx.Response(204)).claim_fix())
 
@@ -512,7 +722,7 @@ class PgDbTest(unittest.TestCase):
         self.conn.execute("INSERT INTO t VALUES (1, 10), (2, 10), (3, 30)")
         self.tmp = tempfile.TemporaryDirectory()
         Path(self.tmp.name, "t-check.sql").write_text("SELECT id FROM t WHERE a = :a", encoding="utf-8")
-        self.db = fx.PgDb(lambda: psycopg.connect(DSN, options=opts), Path(self.tmp.name))
+        self.db = fx.PgDb(fx.pg_connect(f"{DSN} options='{opts}'"), Path(self.tmp.name))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -529,6 +739,10 @@ class PgDbTest(unittest.TestCase):
         self.assertEqual(len(res.verify), 2)
         since = datetime.now(timezone.utc) - timedelta(hours=1)
         self.assertEqual(self.db.recent_fix_ids(since), ["f1"])
+        self.assertTrue(self.db.has_backup("f1"))
+        self.assertFalse(self.db.has_backup("f2"))
+        with self.db._conn() as c:
+            self.assertEqual(c.execute("SHOW statement_timeout").fetchone()[0], "10s")
         back = self.db.rollback("f1", datetime.now(timezone.utc))
         self.assertTrue(back.ok, back.reason)
         self.assertEqual(self.db.recent_fix_ids(since), ["f1"])  # откат (rollback:f1) в лимит не идёт
