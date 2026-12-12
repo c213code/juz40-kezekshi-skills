@@ -71,6 +71,32 @@ class PolishTests(unittest.TestCase):
         long = "Бір. Екі. Үш. Төрт. 16.11 12"
         self.assertTrue(polish_problems(long, FILLED, VALUES))
 
+    def test_extra_copy_of_existing_number_rejected(self):
+        self.assertTrue(polish_problems(FILLED + " 12", FILLED, VALUES))
+
+    def test_added_phrase_rejected(self):
+        added = FILLED + " Бұл туралы кейін қосымша хабарлаймыз."
+        self.assertTrue(any("слишком" in p for p in polish_problems(added, FILLED, VALUES)))
+
+    def test_time_preserved_passes(self):
+        filled = "Төлем 16.11 21:51 өтті."
+        self.assertEqual(polish_problems("Төлем 16.11 21:51 күні өтті.", filled, ["16.11 21:51"]), [])
+
+    def test_empty_values_ok(self):
+        self.assertEqual(polish_problems("Сәлем, дұрыс жауап.", "Сәлем, дұрыс жауап.", []), [])
+
+    def test_wrapped_reply_accepted(self):
+        good = "Оқушының төлемі 16.11 күні өтті, 12 топқа қосылды."
+        client = FakeClient('"' + good + '"')
+        self.assertEqual(polish(client, FILLED, VALUES)[0], good)
+        self.assertIn("<ответ>", client.calls[0]["messages"][0]["content"])
+
+    def test_bad_usage_returns_filled(self):
+        client = FakeClient("x")
+        client.messages = SimpleNamespace(create=lambda **k: SimpleNamespace(
+            content=[], stop_reason="end_turn", usage=None))
+        self.assertEqual(polish(client, FILLED, VALUES), (FILLED, 0.0, False))
+
     def test_no_problems_when_same(self):
         self.assertEqual(polish_problems(FILLED, FILLED, VALUES), [])
 
