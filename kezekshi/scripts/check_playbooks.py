@@ -77,7 +77,8 @@ _WHERE = re.compile(r"\bwhere\b", re.IGNORECASE)
 _EVICT_VALUE = re.compile(r"(?:prefix|\$\{?B\}?)=([^\s\"'`&;)]*)")
 _EVICT_INLINE_KEY = re.compile(r"`([A-Za-z<][^`\s]*::[^`\s]*)`")
 _SEGMENT = r"(?:[\w-]+|<[^<>*$]+>)"
-_EVICT_OK = re.compile(rf"(?:\w+|<[^<>]+>)::(?:\*_)?{_SEGMENT}(?:_{_SEGMENT})*_?")
+EVICT_OK = re.compile(rf"(?:\w+|<[^<>]+>)::(?:\*_)?{_SEGMENT}(?:_{_SEGMENT})*_?")
+_EVICT_OK = EVICT_OK  # прежнее имя
 _PLACEHOLDER = re.compile(r"<[^<>]+>")
 # кеши, которые кнопкой не сбрасываются: сессии и несданные черновики (pitfalls.md, «Кеш»)
 EVICT_FORBIDDEN_CACHES = {"jwtDeviceCache", "userSessionCache", "studentQuizAnswersCache"}
@@ -714,6 +715,10 @@ def _evict_template_problems(template: str, aliases: set, inputs: set) -> list:
     if not sep or not _EVICT_OK.fullmatch(shape):
         problems.append(f"evict {template!r}: нужен вид <кеш>::<ключ с подстановками>, без пустого ключа и без * кроме ведущего *_")
         return problems
+    if "{" in template.partition("::")[0]:
+        problems.append("evict: имя кеша должно быть буквальным, без подстановки")
+    if re.search(r"[^A-Za-z0-9_*:-]", shape.replace("<x>", "")):
+        problems.append("evict: в ключе только ASCII [A-Za-z0-9_-]")
     if cache in EVICT_FORBIDDEN_CACHES:
         problems.append(f"evict: кеш {cache} кнопкой сбрасывать нельзя (сессии и черновики)")
     if not template.endswith("}"):

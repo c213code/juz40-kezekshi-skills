@@ -48,6 +48,10 @@ class EvictProblemsTests(unittest.TestCase):
         for cache in ("userSessionCache", "jwtDeviceCache", "studentQuizAnswersCache"):
             self.assertTrue(evict_problems(f"{cache}::{UUID}"), cache)
 
+    def test_non_ascii(self):
+        self.assertTrue(evict_problems(f"userProfileCacheй::{UUID}"))
+        self.assertTrue(evict_problems(f"userProfileCache::й_{UUID}"))
+
     def test_garbage_chars(self):
         for key in (f"userProfileCache::{UUID} x", f"userProfileCache::{UUID}&a=b",
                     f"userProfileCache::{UUID}\n", f"<x>::{UUID}", f"userProfileCache::<{UUID}>"):

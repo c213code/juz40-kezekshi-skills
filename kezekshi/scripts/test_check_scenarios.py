@@ -86,6 +86,16 @@ class CheckEvictTests(unittest.TestCase):
         s = with_outcomes(evict_outcome("userProfileCache::{student.id}_x"), LAST)
         self.assertIn("заканчиваться подстановкой", joined(s))
 
+    def test_evict_cache_name_must_be_literal(self):
+        s = with_outcomes(evict_outcome("{student.id}::{student.id}"), LAST)
+        self.assertIn("буквальным", joined(s))
+
+    def test_evict_non_ascii(self):
+        s = with_outcomes(evict_outcome("userProfileCacheй::{student.id}"), LAST)
+        self.assertIn("ASCII", joined(s))
+        s = with_outcomes(evict_outcome("userProfileCache::ё_{student.id}"), LAST)
+        self.assertIn("ASCII", joined(s))
+
     def test_evict_without_cache_separator(self):
         s = with_outcomes(evict_outcome("{student.id}"), LAST)
         self.assertIn("evict", joined(s))
