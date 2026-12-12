@@ -23,7 +23,8 @@ SQL и таблицы берутся только из сценария свое
 файла правки `<fixes_dir>/<fix_id>.json`, группа `kezekshi-fix` его только читает). Из файла
 берутся лишь значения параметров, число строк и результаты шагов. Любой исход, в том числе
 сбой, уходит в Support отказом или результатом: что Support не принял, ложится в `outbox/`
-каталога состояния и отправляется из цикла заново, пока Support не примет (409 — уже принято).
+каталога состояния и отправляется из цикла заново, пока Support не примет (409 — уже принято;
+400/404/422 — отклонено насовсем: файл уходит в `outbox/bad/`, владельцу сигнал).
 
 Каталог состояния (`KEZEKSHI_FIXER_STATE`, по умолчанию /var/lib/kezekshi/fixer-state, владелец
 kezekshi-fix, 0700): `reviewed/<fix_id>.json`, `evicts.jsonl`, `outbox/*.json`.
@@ -77,6 +78,9 @@ ALREADY_DONE = "эту правку уже выполняли"
 ALREADY_EVICTED = "этот сброс кеша уже выполняли"
 KEEP = timedelta(days=30)
 FLUSH_ALERT_AFTER = 5  # подряд неудачных повторов outbox до сигнала владельцу
+# Ответы Support, после которых повтор итога из outbox бессмыслен: тело или правка не те.
+# 5xx, сбой сети и 429 остаются в outbox; 409 — переход уже применён (файл просто удаляется).
+REJECTED_FOR_GOOD = frozenset({400, 404, 422})
 FLUSH_ALERT = "процесс правок не может отправить результат в Support, приём правок остановлен"
 _FIX_ID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _SCENARIO_ID = re.compile(r"[a-z0-9-]+")
@@ -464,6 +468,9 @@ class Fixer:
             try:
                 self._deliver(item["kind"], item["id"], item["body"])
             except SupportError as e:
+                if e.status in REJECTED_FOR_GOOD:  # повтор не поможет — не держать очередь
+                    self._quarantine(path, f"Support отклонил его (HTTP {e.status})")
+                    continue
                 if e.status != 409:
                     return sent
             except Exception:  # noqa: BLE001
@@ -472,14 +479,15 @@ class Fixer:
             sent += 1
         return sent
 
-    def _quarantine(self, path: Path) -> None:
-        """Нечитаемый файл outbox — в outbox/bad/, чтобы очередь шла дальше; владельцу сигнал."""
-        log.error("outbox: файл %s не читается, перенесён в bad/", path.name)
+    def _quarantine(self, path: Path, why: str = "не читается") -> None:
+        """Нечитаемый или отклонённый Support файл outbox — в outbox/bad/, чтобы очередь шла
+        дальше; владельцу сигнал."""
+        log.error("outbox: файл %s %s, перенесён в bad/", path.name, why)
         bad = path.parent / "bad"
         bad.mkdir(mode=0o700, exist_ok=True)
         path.replace(bad / path.name)
         try:
-            self.support.notify("owner", f"Процесс правок: неотправленный итог {path.name} не читается, "
+            self.support.notify("owner", f"Процесс правок: неотправленный итог {path.name} {why}, "
                                          "перенесён в outbox/bad — разбери вручную")
         except Exception as e:  # noqa: BLE001
             log.error("сигнал владельцу о bad/ не ушёл: %s", type(e).__name__)
@@ -617,6 +625,7 @@ class Fixer:
             plans.append(info)
         pc = self._c3(s, data["outcome"], data, params)                   # C3 (те же params, что при выполнении)
         op = self.opinion(s, data["outcome"], stmts, data["params"], plans, data.get("results") or {})  # C4
+        log.info("правка %s: второе мнение %s, стоимость $%.4f", job.id, op.verdict, float(op.cost_usd or 0.0))
         if op.verdict == "stop":
             raise Refusal("второе мнение: " + "; ".join(op.reasons))
         digest = review_digest(stmts, params, _executor_keys(fix), data["expected_rows"])

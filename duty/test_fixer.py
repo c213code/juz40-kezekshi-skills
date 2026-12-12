@@ -201,6 +201,12 @@ class ReviewTest(unittest.TestCase):
         # на ревью заглушку заменяет нулевой uuid: EXPLAIN нужен валидный тип
         self.assertTrue(all(p.get("duty_user_id") != "<executor.user_id>" for _, p in self.env.db.explained))
 
+    def test_opinion_cost_logged_with_fix_id(self):
+        self.env.opinion = Opinion("ok", [], 0.0123)
+        with self.assertLogs("kezekshi.fixer", "INFO") as cm:
+            self.env.fixer.handle(job())
+        self.assertTrue(any(FIX_ID in m and "0.0123" in m for m in cm.output), cm.output)
+
     def test_refusal_stops_chain(self):
         env = Env(plan=PlanInfo(5.0, 1e6, [("student_streaks", 5e6)]))
         self.addCleanup(env.close)
@@ -456,7 +462,7 @@ class OutboxTest(unittest.TestCase):
     def test_owner_alert_after_five_failed_flushes_once(self):
         from support import SupportError
         sup = self.env.support
-        sup.error = SupportError("HTTP 400", 400)
+        sup.error = SupportError("HTTP 503", 503)
         self.env.fixer.handle(job())
         alerts = lambda: [t for to, t in sup.notes if to == "owner" and t == fx.FLUSH_ALERT]  # noqa: E731
         for _ in range(4):
@@ -473,14 +479,33 @@ class OutboxTest(unittest.TestCase):
             self.env.fixer.flush_outbox()
         self.assertEqual(len(alerts()), 2)
 
-    def test_422_kept_in_outbox_and_alerts(self):
+    def test_rejected_4xx_moved_to_bad_with_owner_alert(self):
         from support import SupportError
-        self.env.support.error = SupportError("HTTP 422", 422)
-        self.env.fixer.handle(job(j="rollback"))
-        for _ in range(5):
-            self.env.fixer.flush_outbox()
-        self.assertEqual(len(self.env.fixer.state.outbox()), 1)
-        self.assertIn(("owner", fx.FLUSH_ALERT), self.env.support.notes)
+        for status in (400, 404, 422):
+            with self.subTest(status=status):
+                env = Env()
+                self.addCleanup(env.close)
+                env.support.error = SupportError(f"HTTP {status}", status)
+                env.fixer.handle(job(j="rollback"))
+                self.assertEqual(len(env.fixer.state.outbox()), 1)
+                self.assertEqual(env.fixer.flush_outbox(), 0)
+                self.assertEqual(env.fixer.state.outbox(), [])  # очередь не держится
+                self.assertEqual(len(list((env.state / "outbox" / "bad").glob("*.json"))), 1)
+                owner = [t for to, t in env.support.notes if to == "owner"]
+                self.assertEqual(len(owner), 1)
+                self.assertIn(f"HTTP {status}", owner[0])
+
+    def test_5xx_and_network_stay_in_outbox(self):
+        from support import SupportError
+        for err in (SupportError("HTTP 500", 500), SupportError("сеть", None), ConnectionError("нет сети")):
+            with self.subTest(err=repr(err)):
+                env = Env()
+                self.addCleanup(env.close)
+                env.support.error = err
+                env.fixer.handle(job(j="rollback"))
+                env.fixer.flush_outbox()
+                self.assertEqual(len(env.fixer.state.outbox()), 1)
+                self.assertFalse((env.state / "outbox" / "bad").exists())
 
     def test_unreadable_outbox_file_moved_to_bad(self):
         from support import SupportError
