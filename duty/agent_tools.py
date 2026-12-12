@@ -54,6 +54,8 @@ class ToolLog:
     """Что вызывал агент: `(инструмент, успех)` и id запросов `run_query`."""
     calls: list[tuple[str, bool]] = field(default_factory=list)
     query_ids: list[str] = field(default_factory=list)
+    # Файлы, которые write_note создал в этом запуске: чужие файлы случая не перезаписываются.
+    notes: set[str] = field(default_factory=set)
 
     def add(self, tool_name: str, ok: bool) -> None:
         self.calls.append((tool_name, ok))
@@ -231,14 +233,20 @@ def make_tools(cfg: Config, case_dir: Path, log: ToolLog, *,
         if target.is_symlink() or not path_allowed(str(target), [case_dir]):
             log.add("write_note", False)
             return _err(f"Нельзя писать в {name!r}")
+        if os.path.lexists(target) and name not in log.notes:
+            log.add("write_note", False)
+            return _err(f"Файл {name!r} уже есть и создан не тобой; выбери другое имя")
         try:
             # O_NOFOLLOW: не идём по ссылке, если её подложили между проверкой и записью.
-            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            # Новый файл — O_EXCL: не перезаписать то, что появилось после проверки.
+            mode = os.O_TRUNC if name in log.notes else os.O_EXCL
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | mode | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(text)
         except OSError as e:
             log.add("write_note", False)
             return _err(f"Не записано: {e}")
+        log.notes.add(name)
         log.add("write_note", True)
         return _ok(f"Записано: {name}")
 

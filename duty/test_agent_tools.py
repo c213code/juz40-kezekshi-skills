@@ -136,6 +136,18 @@ class WriteNoteTest(Base):
         self.assertFalse(res.get("is_error"))
         self.assertEqual((self.case / "answer.md").read_text(encoding="utf-8"), "привет")
 
+    def test_write_note_no_overwrite_foreign(self):
+        (self.case / "task.json").write_text("orig")
+        log = ToolLog()
+        tools = make_tools(self.cfg, self.case, log, connect=lambda: None)
+        res = call(tools, "write_note", {"name": "task.json", "text": "x"})
+        self.assertTrue(res.get("is_error"))
+        self.assertEqual((self.case / "task.json").read_text(), "orig")
+        # свой файл можно переписать
+        self.assertFalse(call(tools, "write_note", {"name": "a.md", "text": "1"}).get("is_error"))
+        self.assertFalse(call(tools, "write_note", {"name": "a.md", "text": "2"}).get("is_error"))
+        self.assertEqual((self.case / "a.md").read_text(), "2")
+
     def test_write_note_symlink_in_case_refused(self):
         outside = self.root / "outside.txt"
         outside.write_text("old")
