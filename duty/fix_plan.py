@@ -28,17 +28,26 @@ class PlanInfo:
     seq_scans: list[tuple[str, float]] = field(default_factory=list)  # (таблица, reltuples)
 
 
-def _seq_scan_tables(node: Any, found: list[str]) -> None:
+def _seq_scan_tables(node: Any, found: list[tuple[str | None, str]]) -> None:
+    """Все Seq Scan в дереве, включая SubPlan и CTE (они лежат в «Plans» дочерних узлов)."""
     if not isinstance(node, dict):
         return
     if node.get("Node Type") == "Seq Scan" and node.get("Relation Name"):
-        schema = node.get("Schema")
-        name = node["Relation Name"]
-        label = f"{schema}.{name}" if schema else name
-        if label not in found:
-            found.append(label)
+        item = (node.get("Schema"), node["Relation Name"])
+        if item not in found:
+            found.append(item)
     for child in node.get("Plans") or []:
         _seq_scan_tables(child, found)
+
+
+_STATS_WITH_SCHEMA = (
+    "SELECT c.reltuples, c.relpages, coalesce(pg_partition_root(c.oid), c.oid)::regclass::text "
+    "FROM pg_class c WHERE c.oid = to_regclass(quote_ident(%(s)s) || '.' || quote_ident(%(t)s))"
+)
+_STATS_NO_SCHEMA = (
+    "SELECT c.reltuples, c.relpages, coalesce(pg_partition_root(c.oid), c.oid)::regclass::text "
+    "FROM pg_class c WHERE c.oid = to_regclass(quote_ident(%(t)s))"
+)
 
 
 def _top_rows(plan: dict) -> float:
@@ -58,17 +67,32 @@ def explain(conn: Any, stmt: Stmt, params: dict) -> PlanInfo:
     used = {n: params[n] for n in dict.fromkeys(_NAMED.findall(stmt.sql)) if n in params}
     cur.execute("BEGIN READ ONLY")
     try:
+        cur.execute("SET LOCAL lock_timeout = '2s'")
+        cur.execute("SET LOCAL statement_timeout = '10s'")
         cur.execute("EXPLAIN (FORMAT JSON) " + stmt.sql, used)
         raw = cur.fetchone()[0]
         doc = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
         plan = doc[0]["Plan"]
-        tables: list[str] = []
+        tables: list[tuple[str | None, str]] = []
         _seq_scan_tables(plan, tables)
-        seq: list[tuple[str, float]] = []
-        for table in tables:
-            cur.execute("SELECT reltuples FROM pg_class WHERE oid = to_regclass(%(t)s)", {"t": table})
+        # Партиции складываются по корню: полный просмотр всех листьев — это просмотр всей таблицы.
+        groups: dict[str, float] = {}
+        for schema, name in tables:
+            if schema:
+                cur.execute(_STATS_WITH_SCHEMA, {"s": schema, "t": name})
+            else:
+                cur.execute(_STATS_NO_SCHEMA, {"t": name})
             row = cur.fetchone()
-            seq.append((table, float(row[0]) if row and row[0] is not None else -1.0))
+            if not row or row[0] is None:
+                root, tuples = (f"{schema}.{name}" if schema else name), -1.0
+            else:
+                root, tuples = row[2], float(row[0])
+                # reltuples = 0 при relpages > 0: таблицу ни разу не анализировали (старый PG), размер неизвестен.
+                if tuples < 0 or (tuples == 0 and (row[1] or 0) > 0):
+                    tuples = -1.0
+            prev = groups.get(root, 0.0)
+            groups[root] = -1.0 if (prev < 0 or tuples < 0) else prev + tuples
+        seq = list(groups.items())
         return PlanInfo(_top_rows(plan), float(plan.get("Total Cost") or 0), seq)
     finally:
         try:
