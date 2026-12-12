@@ -310,5 +310,32 @@ class SentryToolTest(Base):
         self.assertEqual(log.calls, [("sentry_issues", True)])
 
 
+class PsycopgConnectTest(unittest.TestCase):
+    def test_connect_timeout_and_statement_timeout(self):
+        from unittest import mock
+        import agent_tools
+        conn = mock.MagicMock()
+        fake = mock.MagicMock()
+        fake.connect.return_value = conn
+        with mock.patch.dict(sys.modules, {"psycopg": fake}):
+            got = agent_tools._psycopg_connect("postgresql://ro@h/db")()
+        self.assertIs(got, conn)
+        _, kw = fake.connect.call_args
+        self.assertEqual(kw["connect_timeout"], 5)
+        conn.execute.assert_called_once_with("SET statement_timeout = '10s'")
+
+    def test_connection_closed_when_timeout_setup_fails(self):
+        from unittest import mock
+        import agent_tools
+        conn = mock.MagicMock()
+        conn.execute.side_effect = RuntimeError("сбой")
+        fake = mock.MagicMock()
+        fake.connect.return_value = conn
+        with mock.patch.dict(sys.modules, {"psycopg": fake}):
+            with self.assertRaises(RuntimeError):
+                agent_tools._psycopg_connect("postgresql://ro@h/db")()
+        conn.close.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

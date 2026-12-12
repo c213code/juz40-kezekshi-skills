@@ -89,10 +89,22 @@ def rows_json(rows: list[dict], truncated: bool, limit: int = JSON_LIMIT) -> str
         truncated = True
 
 
+CONNECT_TIMEOUT_S = 5
+SESSION_STATEMENT_TIMEOUT = "SET statement_timeout = '10s'"
+
+
 def _psycopg_connect(dsn: str) -> Callable[[], Any]:
+    """Как fixer.pg_connect: таймаут подключения 5 с и statement_timeout 10 с на сессию
+    (запасной предел; db._fetch ставит свой SET LOCAL внутри транзакции)."""
     def connect():
         import psycopg  # только на VM; тестам база не нужна
-        return psycopg.connect(dsn)
+        conn = psycopg.connect(dsn, connect_timeout=CONNECT_TIMEOUT_S, autocommit=True)
+        try:
+            conn.execute(SESSION_STATEMENT_TIMEOUT)
+        except BaseException:
+            conn.close()
+            raise
+        return conn
     return connect
 
 
