@@ -22,10 +22,11 @@ import asyncio
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import sys
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
@@ -154,6 +155,25 @@ def _load_sent(path: Path) -> set[str]:
         return set()
 
 
+KEY_KEEP_DAYS = 60
+_KEY_DATE = re.compile(r"(\d{4})-(\d{2})(?:-(\d{2}))?$")
+
+
+def _prune_sent(sent: set[str], today: date) -> None:
+    """Выбрасывает ключи старше 60 дней (дата или месяц — в конце ключа)."""
+    limit = today - timedelta(days=KEY_KEEP_DAYS)
+    for key in list(sent):
+        m = _KEY_DATE.search(key)
+        if not m:
+            continue
+        try:
+            when = date(int(m[1]), int(m[2]), int(m[3] or 1))
+        except ValueError:
+            continue
+        if when < limit:
+            sent.discard(key)
+
+
 def _save_sent(path: Path, sent: set[str]) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(sorted(sent), ensure_ascii=False), encoding="utf-8")
@@ -168,6 +188,7 @@ async def scheduler_tick(deps: Deps, support: SupportClient, now: datetime, sent
     local = now.astimezone(reports.ALMATY)
     today = local.date().isoformat()
     path = _state_path(deps)
+    _prune_sent(sent, local.date())
 
     async def send(to: str, text: str, *keys: str) -> None:
         await asyncio.to_thread(support.notify, to, text)

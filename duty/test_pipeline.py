@@ -303,6 +303,22 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(answer.flags, ["executor_error"])
         self.assertEqual(answer.duty, "ошибка исполнителя: RuntimeError")
 
+    def test_timeout_cancellation_is_journaled_and_reraised(self):
+        class Hang:
+            async def __call__(self, cfg, task, case_dir, hint, resume):
+                await asyncio.sleep(30)
+
+        async def go():
+            deps = self.deps(FakeClient(), Hang())
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(handle(make_task("что-то странное"), deps), timeout=0.2)
+
+        asyncio.run(go())
+        row = self.journal.execute("SELECT flags FROM cases WHERE task_id = 't1'").fetchone()
+        self.assertEqual(json.loads(row[0]), ["executor_timeout"])
+        cost = self.journal.execute("SELECT cost_usd FROM cases WHERE task_id = 't1'").fetchone()[0]
+        self.assertGreater(cost, 0)  # цена сортировки уже потрачена
+
 
 if __name__ == "__main__":
     unittest.main()

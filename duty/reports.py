@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 from datetime import date, datetime, time, timedelta, timezone
@@ -12,10 +13,12 @@ from pathlib import Path
 
 from journal_db import _iso, share_as_is, spend
 
+log = logging.getLogger("kezekshi.reports")
+
 ALMATY = timezone(timedelta(hours=5))
 
 # Порог этапа 2: не меньше 90% без правок и не меньше 10 отметок за 14 дней.
-STAGE2_SHARE = 0.9
+STAGE2_SHARE = 0.9  # только для текста; сравнение — в ready_scenarios
 STAGE2_MIN_MARKS = 10
 WINDOW_DAYS = 14
 
@@ -59,7 +62,7 @@ def evening_report(conn, day: date) -> str:
                      f"сам: {acts.get('self', 0)}, без отметки: {acts.get('none', 0)}")
         fixes = conn.execute(
             f"SELECT COUNT(*) FROM cases WHERE {where} AND fix_status IS NOT NULL", (lo, hi)).fetchone()[0]
-        lines.append(f"Случаев с правкой кнопкой: {fixes}")
+        lines.append(f"Предложено правок кнопкой: {fixes}")
     lines.append(f"Цена дня: ${cost:.2f}")
     return "\n".join(lines)
 
@@ -73,7 +76,7 @@ def ready_scenarios(conn, now: datetime) -> list[str]:
     ready = []
     for sid in ids:
         as_is, marks = share_as_is(conn, sid, WINDOW_DAYS, now)
-        if marks >= STAGE2_MIN_MARKS and as_is / marks >= STAGE2_SHARE:
+        if marks >= STAGE2_MIN_MARKS and as_is * 10 >= marks * 9:  # целочисленно: 90% без погрешности float
             ready.append(sid)
     return ready
 
@@ -128,29 +131,43 @@ def _older(entry: os.DirEntry, cutoff: float) -> bool:
     return entry.stat(follow_symlinks=False).st_mtime < cutoff
 
 
+TMP_DAYS = 1  # временные папки фото `.photos-*`
+
+
 def cleanup(cases_dir: Path, fixes_dir: Path, now: datetime, days: int = 30) -> int:
-    """Удаляет папки случаев (имя — число) и файлы правок старше `days` по mtime.
-    Символические ссылки не обходятся и не удаляются. Возвращает число удалённого."""
+    """Удаляет папки случаев (имя — число) и файлы правок `*.json` старше `days` по mtime, а также
+    временные папки `.photos-*` старше суток. Символические ссылки не обходятся и не удаляются.
+    Возвращает число удалённого."""
     cutoff = (now - timedelta(days=days)).timestamp()
+    tmp_cutoff = (now - timedelta(days=TMP_DAYS)).timestamp()
     removed = 0
     for root, want_dirs in ((Path(cases_dir), True), (Path(fixes_dir), False)):
         try:
             entries = list(os.scandir(root))
-        except OSError:
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            log.warning("уборка: не прочитать %s: %s", root, e)
             continue
         for e in entries:
             try:
                 if e.is_symlink():
                     continue
                 if want_dirs:
-                    if not (e.is_dir(follow_symlinks=False) and e.name.isdigit()):
+                    if not e.is_dir(follow_symlinks=False):
                         continue
-                    if _older(e, cutoff):
+                    if e.name.isdigit():
+                        limit = cutoff
+                    elif e.name.startswith(".photos-"):
+                        limit = tmp_cutoff
+                    else:
+                        continue
+                    if _older(e, limit):
                         shutil.rmtree(e.path)  # rmtree не идёт по ссылкам внутри
                         removed += 1
-                elif e.is_file(follow_symlinks=False) and _older(e, cutoff):
+                elif e.name.endswith(".json") and e.is_file(follow_symlinks=False) and _older(e, cutoff):
                     os.unlink(e.path)
                     removed += 1
-            except OSError:
-                continue  # исчез или занят — в следующий раз
+            except OSError as err:
+                log.warning("уборка: %s не удалён: %s", e.path, err)  # в следующий раз
     return removed

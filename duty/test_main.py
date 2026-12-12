@@ -317,6 +317,14 @@ class SchedulerTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(old.exists())
         self.assertIn("cleanup:2026-12-12", self.sent)
 
+    async def test_old_state_keys_pruned(self):
+        self.sent.update({"evening:2026-09-01", "cost-month:2026-09", "evening:2026-12-01", "cost-month:2026-11"})
+        await self.tick(utc(12, 12))
+        self.assertNotIn("evening:2026-09-01", self.sent)
+        self.assertNotIn("cost-month:2026-09", self.sent)
+        self.assertIn("evening:2026-12-01", self.sent)
+        self.assertIn("cost-month:2026-11", self.sent)
+
     async def test_scheduler_runs_inside_loop(self):
         s = Server()
         support = SupportClient("https://s.example.com", "tok", httpx.Client(transport=httpx.MockTransport(s)))

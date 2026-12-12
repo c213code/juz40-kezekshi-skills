@@ -44,7 +44,7 @@ class EveningTest(unittest.TestCase):
         self.assertIn("с правкой: 1", text)
         self.assertIn("сам: 1", text)
         self.assertIn("без отметки: 2", text)
-        self.assertIn("с правкой кнопкой: 1", text)
+        self.assertIn("Предложено правок кнопкой: 1", text)
         self.assertIn("$1.50", text)
 
     def test_other_day_not_counted(self):
@@ -78,6 +78,11 @@ class WeeklyTest(unittest.TestCase):
             add(self.conn, f"m{i}", 10 + i, scenario="s", action="sent_as_is" if i < 8 else "sent_edited")
         self.assertEqual(reports.ready_scenarios(self.conn, NOW), [])
         self.assertIn("Прошли порог этапа 2: нет", reports.weekly_summary(self.conn, NOW))
+
+    def test_threshold_exactly_ninety_percent_passes(self):
+        for i in range(20):  # 18 из 20 = ровно 90%
+            add(self.conn, f"e{i}", 10 + i, scenario="edge", action="sent_as_is" if i < 18 else "sent_edited")
+        self.assertEqual(reports.ready_scenarios(self.conn, NOW), ["edge"])
 
     def test_summary_numbers(self):
         add(self.conn, "a", 10, action="sent_as_is", cost=0.5, latency=10)
@@ -169,13 +174,13 @@ class CleanupTest(unittest.TestCase):
         self.assertTrue(fix_new.exists())
 
     def test_non_numeric_names_untouched(self):
-        for name in (".photos-t1", "notes", "12a"):
+        for name in ("notes", "12a"):
             d = self.cases / name
             d.mkdir()
             self.age(d, 90)
         (self.cases / "file.txt").write_text("x")
         self.assertEqual(reports.cleanup(self.cases, self.fixes, NOW), 0)
-        self.assertEqual(len(list(self.cases.iterdir())), 4)
+        self.assertEqual(len(list(self.cases.iterdir())), 3)
 
     def test_symlinks_never_followed(self):
         outside = Path(self.tmp.name) / "outside"
@@ -198,6 +203,34 @@ class CleanupTest(unittest.TestCase):
         self.assertTrue(link.is_symlink())
         self.assertTrue(flink.is_symlink())
         self.assertFalse(inner.exists())  # настоящая старая папка удалена, ссылка внутри — без обхода
+
+    def test_photo_tmp_dirs_removed_after_a_day(self):
+        old, fresh = self.cases / ".photos-a", self.cases / ".photos-b"
+        for d in (old, fresh):
+            d.mkdir()
+        self.age(old, 2)
+        self.age(fresh, 0.1)
+        self.assertEqual(reports.cleanup(self.cases, self.fixes, NOW), 1)
+        self.assertFalse(old.exists())
+        self.assertTrue(fresh.exists())
+
+    def test_fixes_only_json(self):
+        other, js = self.fixes / "notes.txt", self.fixes / "x.json"
+        other.write_text("x")
+        js.write_text("{}")
+        self.age(other, 90)
+        self.age(js, 90)
+        self.assertEqual(reports.cleanup(self.cases, self.fixes, NOW), 1)
+        self.assertTrue(other.exists())
+
+    def test_oserror_logged_not_raised(self):
+        d = self.cases / "301"
+        d.mkdir()
+        self.age(d, 90)
+        from unittest import mock
+        with mock.patch("reports.shutil.rmtree", side_effect=PermissionError("нет прав")):
+            with self.assertLogs("kezekshi.reports", "WARNING"):
+                self.assertEqual(reports.cleanup(self.cases, self.fixes, NOW), 0)
 
     def test_missing_dirs_ok(self):
         self.assertEqual(reports.cleanup(self.cases / "nope", self.fixes / "nope", NOW), 0)

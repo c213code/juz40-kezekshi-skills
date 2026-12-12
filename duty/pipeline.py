@@ -251,19 +251,29 @@ async def handle(task: Task, deps: Deps, photos: list[Path] | None = None) -> An
     acc.case_ref = task.case_ref or ""
     try:
         answer = await _handle(task, deps, photos, acc)
+    except asyncio.CancelledError:
+        # таймаут главного цикла: случай должен остаться в журнале с уже потраченной ценой
+        _journal_failure(task, deps, acc, started, "ошибка исполнителя: превышено время", "executor_timeout")
+        raise
     except Exception as e:  # noqa: BLE001 — сбой исполнителя, в т. ч. транспорта Agent SDK
-        if acc.fix_file is not None:
-            # недописанный файл правки не должен попасть к процессу правок
-            Path(deps.cfg.fixes_dir, f"{acc.fix_file[0]}.json").unlink(missing_ok=True)
-        answer = Answer(task_id=task.id, case_ref=acc.case_ref, chat=None,
-                        duty=f"ошибка исполнителя: {type(e).__name__}", reason="",
-                        risk=None, flags=["executor_error"], path="agent", scenario_id=None,
-                        outcome=None, fix=None, cost_usd=acc.total, session_id=None)
-        try:
-            record(deps.journal, answer, task, started,
-                   (deps.now() - started).total_seconds(), acc.queries, acc.costs)
-        except Exception:  # noqa: BLE001 — журнал не должен скрыть исходный сбой
-            pass
+        answer = _journal_failure(task, deps, acc, started, f"ошибка исполнителя: {type(e).__name__}",
+                                  "executor_error")
+    return answer
+
+
+def _journal_failure(task: Task, deps: Deps, acc: _Run, started: datetime, duty: str, flag: str) -> Answer:
+    """Ответ о сбое и запись в журнал (синхронно, чтобы успеть до отмены)."""
+    if acc.fix_file is not None:
+        # недописанный файл правки не должен попасть к процессу правок
+        Path(deps.cfg.fixes_dir, f"{acc.fix_file[0]}.json").unlink(missing_ok=True)
+    answer = Answer(task_id=task.id, case_ref=acc.case_ref, chat=None, duty=duty, reason="",
+                    risk=None, flags=[flag], path="agent", scenario_id=None, outcome=None, fix=None,
+                    cost_usd=acc.total, session_id=None)
+    try:
+        record(deps.journal, answer, task, started,
+               (deps.now() - started).total_seconds(), acc.queries, acc.costs)
+    except Exception:  # noqa: BLE001 — журнал не должен скрыть исходный сбой
+        pass
     return answer
 
 
