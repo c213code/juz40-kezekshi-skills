@@ -115,7 +115,13 @@ def _to_named(text: str, names: list[str]) -> str:
 
 def _func_name(call: dict) -> str:
     parts = call.get("funcname", [])
-    return parts[-1].get("String", {}).get("sval", "").lower() if parts else ""
+    return parts[-1].get("String", {}).get("sval", "") if parts else ""
+
+
+def _schema_ok(names: list) -> bool:
+    """Имя без схемы или со схемой pg_catalog (парсер сам так пишет trim, at time zone и т. п.)."""
+    strs = [n.get("String", {}).get("sval", "") for n in names]
+    return len(strs) == 1 or (len(strs) == 2 and strs[0] == "pg_catalog")
 
 
 def _tree_problems(node: Any, problems: list[str], top: bool = True) -> None:
@@ -128,9 +134,15 @@ def _tree_problems(node: Any, problems: list[str], top: bool = True) -> None:
                 problems.append("запрещены FOR UPDATE / FOR SHARE")
             elif key == "intoClause" and value:
                 problems.append("запрещён SELECT INTO")
+            elif key == "CurrentOfExpr":
+                problems.append("WHERE CURRENT OF запрещён")
+            elif key == "A_Expr" and not _schema_ok(value.get("name", [])):
+                problems.append("оператор из чужой схемы (OPERATOR(схема.оп)) запрещён")
             elif key == "FuncCall":
                 name = _func_name(value)
-                if _FUNC_ALIASES.get(name, name) not in FIX_FUNCTIONS:
+                if not _schema_ok(value.get("funcname", [])):
+                    problems.append(f"функция {name}() из схемы, отличной от pg_catalog, запрещена")
+                elif _FUNC_ALIASES.get(name, name) not in FIX_FUNCTIONS:
                     problems.append(f"функции {name}() нет в белом списке ({', '.join(sorted(FIX_FUNCTIONS))})")
             _tree_problems(value, problems, top=False if key in _DML else top and key == "stmt")
     elif isinstance(node, list):
@@ -139,9 +151,9 @@ def _tree_problems(node: Any, problems: list[str], top: bool = True) -> None:
 
 
 def _relation(rel: dict) -> str:
-    name = rel.get("relname", "").lower()
+    name = rel.get("relname", "")  # без .lower(): парсер сам приводит неквотированные имена к нижнему регистру
     schema = rel.get("schemaname")
-    return f"{schema.lower()}.{name}" if schema else name
+    return f"{schema}.{name}" if schema else name
 
 
 def split_fix(sql: str) -> list[Stmt]:
@@ -153,6 +165,8 @@ def split_fix(sql: str) -> list[Stmt]:
     from pglast.parser import parse_sql_json
     from pglast.stream import RawStream
 
+    if re.search(r"\$\d", _sql_clean(sql, keep_length=True)):
+        raise FixSqlError("в шаблоне нельзя писать $n: параметры задаются как :name")
     numbered, names = _to_numbered(sql)
     try:
         tree = json.loads(parse_sql_json(numbered))
@@ -165,9 +179,9 @@ def split_fix(sql: str) -> list[Stmt]:
         node_type, node = next(iter(body.items()))
         if node_type == "TransactionStmt" and node.get("kind") in _TX_OK:
             continue
-        start = raw_json.get("stmt_location", 0)
-        length = raw_json.get("stmt_len") or len(numbered) - start
-        text = _to_named(numbered[start:start + length].strip(), names)
+        # Текст оператора — deparse дерева, а не срез исходной строки: libpg_query даёт байтовые
+        # смещения, на кириллице срез по str ломается. Комментарии при этом отбрасываются.
+        text = _to_named(RawStream()(raw.stmt), names)
         found: list[str] = []
         _tree_problems(raw_json, found)
         kind = _KIND.get(node_type)
@@ -176,6 +190,10 @@ def split_fix(sql: str) -> list[Stmt]:
             continue
         where = raw.stmt.whereClause if kind != "insert" else None
         where_sql = _to_named(RawStream()(where), names) if where is not None else None
+        if kind != "insert" and node["relation"].get("alias"):
+            found.append("алиас у изменяемой таблицы запрещён")
+        if kind == "insert" and node.get("onConflictClause"):
+            found.append("INSERT ... ON CONFLICT запрещён")
         if kind == "update" and node.get("fromClause"):
             found.append("UPDATE ... FROM запрещён: копию строк нельзя снять одним SELECT")
         if kind == "delete" and node.get("usingClause"):
@@ -196,7 +214,7 @@ def stmt_problems(stmts: list[Stmt], tables: set[str], params: dict[str, str]) -
     problems: list[str] = []
     if not stmts:
         problems.append("в шаблоне нет ни одного оператора")
-    allowed = {t.lower() for t in tables}
+    allowed = set(tables)
     used: list[str] = []
     for i, st in enumerate(stmts, 1):
         label = f"оператор {i} ({st.kind.upper()}{' ' + st.table if st.table else ''})"

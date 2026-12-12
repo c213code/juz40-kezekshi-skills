@@ -168,3 +168,96 @@ class LiveScenariosTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+import json  # noqa: E402
+import re  # noqa: E402
+
+import pglast  # noqa: E402
+from pglast.parser import parse_sql_json  # noqa: E402
+
+
+def _tree(sql: str):
+    def strip(n):
+        if isinstance(n, dict):
+            return {k: strip(v) for k, v in n.items() if k not in ("location", "stmt_len", "stmt_location", "funcformat")}
+        if isinstance(n, list):
+            return [strip(i) for i in n]
+        return n
+    return strip(json.loads(parse_sql_json(sql))["stmts"])
+
+
+def _numbered(sql: str) -> str:
+    names: list[str] = []
+    def one(m):
+        if m.group(1) not in names:
+            names.append(m.group(1))
+        return f"${names.index(m.group(1)) + 1}"
+    return re.sub(r"%\((\w+)\)s", one, sql).replace("%%", "%")
+
+
+class RoundTripTest(unittest.TestCase):
+    CYR = ("BEGIN;\n-- комментарий -- по-русски\n"
+           "UPDATE users SET note = 'Ұлы жолдағы ошибка', updated_at = now() at time zone 'utc'\n"
+           " WHERE id = :student_id AND name LIKE '%қазақ%'; -- хвост\nCOMMIT;")
+
+    def check(self, sql: str):
+        stmts = split_fix(sql)
+        orig = [s for s in pglast.parse_sql(re.sub(r"(?<![:\w]):([A-Za-z_]\w*)", "$1", sql))]
+        self.assertTrue(stmts)
+        for st in stmts:
+            self.assertNotIn("--", st.sql.replace("'--'", ""))
+            self.assertNotIn("$", st.sql)
+            pglast.parse_sql(_numbered(st.sql))  # перепарсится
+
+    def test_cyrillic(self):
+        stmts = split_fix(self.CYR)
+        self.assertEqual(len(stmts), 1)
+        self.assertIn("'Ұлы жолдағы ошибка'", stmts[0].sql)
+        self.assertIn("'%%қазақ%%'", stmts[0].sql)
+        self.assertNotIn("--", stmts[0].sql)
+        self.assertEqual(stmts[0].sql, stmts[0].sql.strip())
+
+    def test_tree_equal_for_cyrillic_and_live(self):
+        sqls = [self.CYR]
+        for sc in load_all(ROOT / "kezekshi" / "references" / "scenarios"):
+            sqls += [o.fix.sql for o in sc.outcomes if o.fix]
+        for sql in sqls:
+            numbered, names = split_fix.__globals__["_to_numbered"](sql)
+            want = [t for t in _tree(numbered)
+                    if "TransactionStmt" not in t["stmt"]]
+            got = []
+            for st in split_fix(sql):
+                got.extend(_tree(_numbered(st.sql)))
+            self.assertEqual(got, want, sql[:80])
+            for st in split_fix(sql):
+                self.assertNotIn("--", st.sql)
+
+
+class HardeningTest(unittest.TestCase):
+    def p(self, sql, tables=("t",)):
+        return stmt_problems(split_fix(sql), set(tables), {})
+
+    def test_alias(self):
+        self.assertTrue(any("алиас" in x for x in self.p("update t x set a = 1 where x.id = 1")))
+        self.assertTrue(any("алиас" in x for x in self.p("delete from t as x where x.id = 1")))
+
+    def test_on_conflict(self):
+        for tail in ("do nothing", "(id) do update set a = 2"):
+            self.assertTrue(any("ON CONFLICT" in x for x in self.p(f"insert into t (id) select 1 on conflict {tail}")))
+
+    def test_function_schema(self):
+        self.assertTrue(any("схем" in x for x in self.p("update t set a = public.now() where id = 1")))
+        self.assertEqual(self.p("update t set a = pg_catalog.now() where id = 1"), [])
+
+    def test_quoted_identifiers(self):
+        self.assertTrue(any("Users" in x for x in self.p('update "Users" set a = 1 where id = 1', ("users",))))
+        self.assertEqual(self.p('update "Users" set a = 1 where id = 1', ("Users",)), [])
+
+    def test_raw_dollar(self):
+        with self.assertRaises(FixSqlError):
+            split_fix("update t set a = 1 where id = $1")
+
+    def test_operator_schema_and_current_of(self):
+        self.assertTrue(any("оператор" in x for x in self.p("update t set a = 1 where id OPERATOR(x.=) 1")))
+        self.assertTrue(self.p("update t set a = 1 where current of c"))
