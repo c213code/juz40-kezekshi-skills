@@ -1,0 +1,238 @@
+"""Цикл исполнителя на VM: `python duty/main.py --env /etc/kezekshi/executor.env`.
+
+Три независимых asyncio-задачи: отметка «жив» (раз в 60 с), отметки дежурного из Support
+(раз в минуту → журнал и `final.txt`) и забор заданий по одному. Блокирующие вызовы
+(HTTP, SQLite не в счёт) уходят в потоки; журнал открыт одним соединением и используется
+только из потока цикла.
+
+Папки на диске:
+- фото задания (до 3) качаются во временную `cases_dir/.photos-<id>` до `handle` и
+  удаляются после: папку случая создаёт сам pipeline, поэтому раньше её нет;
+- `case_index.jsonl` рядом с журналом: строки `{"taskId", "caseRef"}`, чтобы отметка
+  дежурного нашла папку случая и после перезапуска (папка = cases_dir/<caseRef>);
+- `feedback_cursor.txt` рядом с журналом: курсор `after` для `/api/duty/feedback`.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import shutil
+import signal
+import sys
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import _paths  # noqa: E402,F401
+from journal_db import open_journal, set_action  # noqa: E402
+from model import Answer, Task  # noqa: E402
+from pipeline import Deps  # noqa: E402
+from pipeline import handle as pipeline_handle  # noqa: E402
+from support import SupportClient  # noqa: E402
+
+log = logging.getLogger("kezekshi.executor")
+
+MAX_PHOTOS = 3
+ANSWER_ATTEMPTS = 3
+FEEDBACK_PAGES_PER_TICK = 10
+
+Handle = Callable[..., Awaitable[Answer]]
+
+
+def _cursor_path(deps: Deps) -> Path:
+    return Path(deps.cfg.journal_path).with_name("feedback_cursor.txt")
+
+
+def _index_path(deps: Deps) -> Path:
+    return Path(deps.cfg.journal_path).with_name("case_index.jsonl")
+
+
+def _load_index(deps: Deps) -> dict[str, str]:
+    index: dict[str, str] = {}
+    try:
+        lines = _index_path(deps).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return index
+    for line in lines:
+        try:
+            d = json.loads(line)
+            index[d["taskId"]] = d["caseRef"]
+        except (ValueError, KeyError, TypeError):
+            continue
+    return index
+
+
+def _remember_case(deps: Deps, index: dict[str, str], task_id: str, case_ref: str) -> None:
+    if not case_ref or index.get(task_id) == case_ref:
+        return
+    index[task_id] = case_ref
+    with _index_path(deps).open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"taskId": task_id, "caseRef": case_ref}, ensure_ascii=False) + "\n")
+
+
+async def _sleep(stop: asyncio.Event, seconds: float) -> None:
+    """Пауза, которую прерывает остановка."""
+    try:
+        await asyncio.wait_for(stop.wait(), timeout=seconds)
+    except asyncio.TimeoutError:
+        pass
+
+
+async def _heartbeat(support: SupportClient, stop: asyncio.Event, every: float) -> None:
+    while not stop.is_set():
+        try:
+            await asyncio.to_thread(support.heartbeat)
+        except Exception as e:  # noqa: BLE001 — отметка не должна ронять процесс
+            log.warning("heartbeat: %s", e)
+        await _sleep(stop, every)
+
+
+def _apply_feedback(deps: Deps, index: dict[str, str], items: list[dict]) -> None:
+    for it in items:
+        tid, action = it.get("taskId"), it.get("action")
+        try:
+            set_action(deps.journal, tid, action)  # идемпотентно: дубль на границе страницы не страшен
+        except (KeyError, ValueError):
+            log.warning("отметка для неизвестного задания или действия: %s %s", tid, action)
+            continue
+        final, ref = it.get("finalText"), index.get(tid)
+        if final and ref:
+            folder = Path(deps.cfg.cases_dir) / ref
+            if folder.is_dir():
+                (folder / "final.txt").write_text(final, encoding="utf-8")
+
+
+async def _feedback(deps: Deps, support: SupportClient, index: dict[str, str],
+                    stop: asyncio.Event, every: float) -> None:
+    path = _cursor_path(deps)
+    try:
+        cursor: str | None = path.read_text(encoding="utf-8").strip() or None
+    except OSError:
+        cursor = None
+    while not stop.is_set():
+        try:
+            for _ in range(FEEDBACK_PAGES_PER_TICK):
+                items, nxt = await asyncio.to_thread(support.feedback, cursor)
+                _apply_feedback(deps, index, items)  # журнал — только из потока цикла
+                if nxt and nxt != cursor:
+                    cursor = nxt
+                    path.write_text(cursor + "\n", encoding="utf-8")
+                if not items:
+                    break
+        except Exception as e:  # noqa: BLE001
+            log.warning("feedback: %s", e)
+        await _sleep(stop, every)
+
+
+async def _download_photos(support: SupportClient, task: Task, cases_dir: Path) -> tuple[list[Path], Path | None]:
+    """До 3 фото во временную папку; сбой одного фото не мешает заданию."""
+    if not task.photos:
+        return [], None
+    tmp = Path(cases_dir) / f".photos-{task.id}"
+    tmp.mkdir(parents=True, exist_ok=True)
+    paths: list[Path] = []
+    for i, file_id in enumerate(task.photos[:MAX_PHOTOS], 1):
+        try:
+            paths.append(await asyncio.to_thread(support.photo, file_id, tmp / f"photo{i}.jpg"))
+        except Exception as e:  # noqa: BLE001
+            log.warning("фото %s задания %s не скачано: %s", file_id, task.id, e)
+    return paths, tmp
+
+
+async def _process(deps: Deps, support: SupportClient, index: dict[str, str], task: Task,
+                   handle: Handle, backoff_start: float, stop: asyncio.Event) -> None:
+    photos, tmp = await _download_photos(support, task, Path(deps.cfg.cases_dir))
+    try:
+        answer = await handle(task, deps, photos)
+    finally:
+        if tmp is not None:
+            shutil.rmtree(tmp, ignore_errors=True)
+    _remember_case(deps, index, task.id, answer.case_ref)
+    delay = backoff_start
+    for attempt in range(1, ANSWER_ATTEMPTS + 1):
+        try:
+            await asyncio.to_thread(support.answer, answer)
+            return
+        except Exception as e:  # noqa: BLE001
+            log.warning("ответ по заданию %s не принят (%d/%d): %s", task.id, attempt, ANSWER_ATTEMPTS, e)
+            if attempt < ANSWER_ATTEMPTS:
+                await _sleep(stop, delay)
+                delay *= 2
+    log.error("ответ по заданию %s потерян; сторож Support сообщит дежурному", task.id)
+
+
+async def loop(deps: Deps, support: SupportClient, stop: asyncio.Event, *, handle: Handle = pipeline_handle,
+               idle: float = 5.0, heartbeat_every: float = 60.0, feedback_every: float = 60.0,
+               backoff_start: float = 1.0, backoff_max: float = 60.0) -> None:
+    """Главный цикл. Параметры времени переопределяются в тестах."""
+    index = _load_index(deps)
+    side = [asyncio.create_task(_heartbeat(support, stop, heartbeat_every)),
+            asyncio.create_task(_feedback(deps, support, index, stop, feedback_every))]
+    delay = backoff_start
+    try:
+        while not stop.is_set():
+            try:
+                task = await asyncio.to_thread(support.claim)
+                if task is None:
+                    delay = backoff_start
+                    await _sleep(stop, idle)
+                    continue
+                await _process(deps, support, index, task, handle, backoff_start, stop)
+                delay = backoff_start
+            except Exception as e:  # noqa: BLE001 — сеть и Support не роняют процесс
+                log.warning("цикл: %s (пауза %.0f с)", e, delay)
+                await _sleep(stop, delay)
+                delay = min(delay * 2, backoff_max)
+    finally:
+        stop.set()
+        await asyncio.gather(*side, return_exceptions=True)
+
+
+def build_deps(cfg: Any) -> Deps:
+    """Собирает зависимости из настроек (только на VM: нужны anthropic и psycopg)."""
+    from datetime import datetime, timezone
+
+    import anthropic
+
+    from agent import run_agent
+    from agent_tools import _psycopg_connect
+    from db import make_executor
+    from scenario import load_all
+    from triage import build_index
+
+    scenarios = load_all(Path(cfg.repo_root) / "kezekshi" / "references" / "scenarios")
+    queries = Path(cfg.repo_root) / "kezekshi" / "references" / "queries"
+    return Deps(cfg=cfg, client=anthropic.Anthropic(api_key=cfg.anthropic_api_key),
+                scenarios={s.id: s for s in scenarios}, index=build_index(scenarios),
+                execute=make_executor(_psycopg_connect(cfg.ro_dsn), queries),
+                journal=open_journal(Path(cfg.journal_path)), agent=run_agent,
+                now=lambda: datetime.now(timezone.utc))
+
+
+async def _amain(env_path: Path) -> None:
+    import httpx
+
+    from config import Config
+
+    cfg = Config.from_file(env_path)
+    deps = build_deps(cfg)
+    stop = asyncio.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        asyncio.get_running_loop().add_signal_handler(sig, stop.set)
+    with httpx.Client(timeout=30.0) as http:
+        await loop(deps, SupportClient(cfg.support_url, cfg.support_token, http), stop)
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description="Исполнитель дежурного Кезекші")
+    ap.add_argument("--env", required=True, type=Path, help="файл настроек, режим 0600")
+    args = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    asyncio.run(_amain(args.env))
+
+
+if __name__ == "__main__":
+    main()
