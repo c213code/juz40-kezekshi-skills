@@ -82,6 +82,13 @@ class JournalTest(unittest.TestCase):
         add(self.conn, "d", 5, scenario="other")
         self.assertEqual(same_scenario_last_hour(self.conn, "s1", NOW), 2)
 
+    def test_same_scenario_last_hour_exclude(self):
+        add(self.conn, "a", 10)
+        add(self.conn, "b", 20)
+        add(self.conn, "c", 30)
+        self.assertEqual(same_scenario_last_hour(self.conn, "s1", NOW, exclude=["a", "b", None]), 1)
+        self.assertEqual(same_scenario_last_hour(self.conn, "s1", NOW, exclude=[]), 3)
+
     def test_window_with_other_timezone(self):
         tz5 = timezone(timedelta(hours=5))
         record(self.conn, mk_answer("a"), mk_task("a"), (NOW - timedelta(minutes=30)).astimezone(tz5), 1, [], {})

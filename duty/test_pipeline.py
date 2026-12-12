@@ -216,6 +216,58 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(answer.case_ref, first.case_ref)
         self.assertEqual((answer.path, answer.outcome), ("scenario", 3))
 
+    def test_followup_never_skipped(self):
+        agent = StubAgent()
+        task = make_task("ну что там?", kind="followup", parent_task_id="t0")
+        answer = self.run_handle(task, self.deps(FakeClient(is_request=False), agent))
+        self.assertNotEqual(answer.path, "skip")
+        self.assertEqual(len(agent.calls), 1)
+
+    def test_mass_counts_distinct_incidents(self):
+        deps = self.deps(FakeClient(scenario_id="lesson-locked"))
+        first = self.run_handle(make_task("пс үшін 0 балл қойылып кеткен"), deps)
+        # продолжение того же инцидента и повтор того же задания — не массовость
+        task = make_task("ещё раз посмотрите", id="t2", kind="followup", parent_task_id="t1",
+                         case_ref=first.case_ref)
+        self.run_handle(task, deps)
+        answer = self.run_handle(task, deps)
+        self.assertEqual(answer.path, "missing_contact")
+        self.assertIsNone(answer.risk)
+        # три разных задания за час — массовость
+        for i in (3, 4):
+            last = self.run_handle(make_task("пс үшін 0 балл", id=f"t{i}"), deps)
+        self.assertEqual(last.risk, "mass")
+
+    def test_blocking_calls_off_event_loop(self):
+        import threading
+        main = threading.get_ident()
+        seen = {}
+        client = FakeClient(scenario_id="lesson-locked")
+        parse, create = client.parse, client.create
+        client.parse = lambda **kw: (seen.setdefault("triage", threading.get_ident()), parse(**kw))[1]
+        client.create = lambda **kw: (seen.setdefault("polish", threading.get_ident()), create(**kw))[1]
+        base = fixture_executor(FIXTURE.results)
+
+        def execute(q, p):
+            seen.setdefault("run", threading.get_ident())
+            return base(q, p)
+        self.run_handle(make_task(FIXTURE.text), self.deps(client, execute=execute))
+        self.assertEqual(set(seen), {"triage", "polish", "run"})
+        self.assertNotIn(main, seen.values())
+
+    def test_fix_file_removed_on_failure(self):
+        deps = self.deps(FakeClient(scenario_id="lesson-locked"))
+        self.journal.close()  # запись в журнал упадёт после сборки правки
+        answer = self.run_handle(make_task(FIXTURE.text), deps)
+        self.assertEqual(answer.flags, ["executor_error"])
+        self.assertEqual(list(self.cfg.fixes_dir.glob("*.json")) if self.cfg.fixes_dir.exists() else [], [])
+
+    def test_summary_cuts_at_sentence_end(self):
+        from pipeline import _summary
+        self.assertEqual(_summary("Сбой в v1.2 модуле. Дальше текст"), "Сбой в v1.2 модуле")
+        self.assertEqual(_summary("Проверь оплату! Потом группу"), "Проверь оплату")
+        self.assertEqual(len(_summary("а" * 300)), 120)
+
     def test_password_line_in_duty(self):
         agent = StubAgent()
         text = "a@example.com пароль: Balausa10 кіре алмай жатыр"

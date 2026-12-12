@@ -5,9 +5,11 @@
 """
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 import os
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
@@ -57,6 +59,8 @@ class _Run:
     costs: dict[str, float] = dataclasses.field(default_factory=dict)
     queries: list[str] = dataclasses.field(default_factory=list)
     case_ref: str = ""
+    # Файл правки пишется последним, когда журнал и answer.md уже записаны.
+    fix_file: tuple[str, dict] | None = None
 
     def spend(self, model: str, usd: float) -> None:
         self.costs[model] = self.costs.get(model, 0.0) + usd
@@ -96,12 +100,16 @@ def _write_json(path: Path, data: Any) -> None:
 
 # --- правка -----------------------------------------------------------------
 
+_SENTENCE_END = re.compile(r"[.!?](?:\s|$)")
+
+
 def _summary(duty: str) -> str:
-    """Первая фраза `duty`: до первой точки, не длиннее SUMMARY_CHARS."""
+    """Первая фраза `duty`: до конца предложения («.», «!», «?» перед пробелом или концом),
+    не длиннее SUMMARY_CHARS. Точки внутри «v1.2», «16.11» фразу не заканчивают."""
     text = duty.strip()
-    dot = text.find(".")
-    if dot != -1:
-        text = text[:dot]
+    m = _SENTENCE_END.search(text)
+    if m:
+        text = text[:m.start()]
     return text[:SUMMARY_CHARS].strip()
 
 
@@ -122,7 +130,7 @@ def _write_fix_file(cfg: "Config", fix_id: str, data: dict) -> None:
             os.close(fd)
 
 
-def _fix_proposal(cfg: "Config", result: Result, case_ref: str) -> FixProposal | None:
+def _fix_proposal(result: Result, case_ref: str, acc: _Run) -> FixProposal | None:
     """`fix` сценария → правка SQL; ключ кеша (задача C7) → сброс кеша."""
     evict_key = getattr(result, "evict_key", None)
     if result.fix_params:
@@ -134,7 +142,7 @@ def _fix_proposal(cfg: "Config", result: Result, case_ref: str) -> FixProposal |
     else:
         return None
     fix_id = str(uuid4())
-    _write_fix_file(cfg, fix_id, {
+    acc.fix_file = (fix_id, {
         "scenario_id": result.scenario_id,
         "outcome": result.outcome,
         "params": params,
@@ -149,7 +157,7 @@ def _fix_proposal(cfg: "Config", result: Result, case_ref: str) -> FixProposal |
 
 # --- пути -----------------------------------------------------------------
 
-def _scenario_answer(deps: Deps, s: Scenario, text: str, result: Result, case_ref: str,
+async def _scenario_answer(deps: Deps, s: Scenario, text: str, result: Result, case_ref: str,
                      acc: _Run) -> Answer:
     flags: list[str] = []
     chat = result.answer
@@ -157,11 +165,11 @@ def _scenario_answer(deps: Deps, s: Scenario, text: str, result: Result, case_re
     if chat is not None and template is not None:
         inputs = {k: v[0] for k, v in extract(text, s.inputs).items() if v}
         values = filled_values(template, result.results, inputs)
-        chat, price, accepted = polish(deps.client, chat, values)
+        chat, price, accepted = await asyncio.to_thread(polish, deps.client, chat, values)
         acc.spend(POLISH_MODEL, price)
         if not accepted:
             flags.append("polish_rejected")
-    fix = _fix_proposal(deps.cfg, result, case_ref)
+    fix = _fix_proposal(result, case_ref, acc)
     return Answer(task_id="", case_ref=case_ref, chat=chat, duty=result.duty,
                   reason=f"{s.title}, исход {result.outcome}", risk=result.risk, flags=flags,
                   path="scenario", scenario_id=s.id, outcome=result.outcome, fix=fix,
@@ -201,7 +209,8 @@ async def _agent_answer(deps: Deps, task: Task, case_dir: Path, text: str, hint:
 
 # --- проверки и запись --------------------------------------------------------
 
-def _finish(answer: Answer, deps: Deps, request_text: str, scenario_risk: str | None) -> None:
+def _finish(answer: Answer, task: Task, deps: Deps, request_text: str,
+            scenario_risk: str | None) -> None:
     if answer.chat is not None:
         answer.flags.extend(answer_flags(answer.chat, request_text))
     req = request_flags(request_text)
@@ -209,7 +218,9 @@ def _finish(answer: Answer, deps: Deps, request_text: str, scenario_risk: str | 
     count = 0
     if answer.scenario_id:
         # с текущим случаем: он ещё не записан в журнал
-        count = same_scenario_last_hour(deps.journal, answer.scenario_id, deps.now()) + 1
+        # продолжение и повтор того же задания — тот же инцидент, а не новый
+        count = same_scenario_last_hour(deps.journal, answer.scenario_id, deps.now(),
+                                        exclude=[task.id, task.parent_task_id]) + 1
     answer.risk = risk_for(scenario_risk, req, count)
     if "password" in req:
         answer.duty = f"{answer.duty}\n{PASSWORD_LINE}" if answer.duty else PASSWORD_LINE
@@ -240,6 +251,9 @@ async def handle(task: Task, deps: Deps, photos: list[Path] | None = None) -> An
     try:
         answer = await _handle(task, deps, photos, acc)
     except Exception as e:  # noqa: BLE001 — сбой исполнителя, в т. ч. транспорта Agent SDK
+        if acc.fix_file is not None:
+            # недописанный файл правки не должен попасть к процессу правок
+            Path(deps.cfg.fixes_dir, f"{acc.fix_file[0]}.json").unlink(missing_ok=True)
         answer = Answer(task_id=task.id, case_ref=acc.case_ref, chat=None,
                         duty=f"ошибка исполнителя: {type(e).__name__}", reason="",
                         risk=None, flags=["executor_error"], path="agent", scenario_id=None,
@@ -265,9 +279,11 @@ async def _handle(task: Task, deps: Deps, photos: list[Path] | None, acc: _Run) 
         answer = await _agent_answer(deps, task, case_dir, task.text, FOLLOWUP_HINT,
                                      task.session_id, photos, acc, None)
     else:
-        t = triage(deps.client, task.text, deps.index, set(deps.scenarios))
+        t = await asyncio.to_thread(triage, deps.client, task.text, deps.index,
+                                    set(deps.scenarios))
         acc.spend(TRIAGE_MODEL, t.cost_usd)
-        if not t.is_request:
+        # продолжение — всегда обращение: куратор дописал в ветку разбора
+        if not t.is_request and task.kind != "followup":
             answer = Answer(task_id=task.id, case_ref=case_ref, chat=None, duty="не обращение",
                             reason="", risk=None, flags=[], path="skip", scenario_id=None,
                             outcome=None, fix=None, cost_usd=0.0, session_id=None)
@@ -283,7 +299,7 @@ async def _handle(task: Task, deps: Deps, photos: list[Path] | None, acc: _Run) 
         else:
             text = "\n".join(texts) if task.kind == "followup" else task.text
             request_text = text
-            result = run(s, text, deps.execute)
+            result = await asyncio.to_thread(run, s, text, deps.execute)
             acc.queries.extend(st.query for st in s.steps if st.alias in result.results)
             _write_json(case_dir / "results.json", result.results)
             _write_json(case_dir / "scenario.json", {"scenario_id": s.id})
@@ -297,7 +313,7 @@ async def _handle(task: Task, deps: Deps, photos: list[Path] | None, acc: _Run) 
                                              photos, acc, s.id)
                 scenario_risk = result.risk
             else:
-                answer = _scenario_answer(deps, s, text, result, case_ref, acc)
+                answer = await _scenario_answer(deps, s, text, result, case_ref, acc)
                 scenario_risk = result.risk
 
     answer.task_id = task.id
@@ -315,9 +331,11 @@ def _parent_scenario(case_dir: Path) -> str | None:
 def _close(answer: Answer, task: Task, deps: Deps, case_dir: Path, started: datetime,
            acc: _Run, scenario_risk: str | None, request_text: str) -> Answer:
     if answer.path != "skip":
-        _finish(answer, deps, request_text, scenario_risk)
+        _finish(answer, task, deps, request_text, scenario_risk)
     answer.cost_usd = acc.total
     record(deps.journal, answer, task, started, (deps.now() - started).total_seconds(),
            acc.queries, acc.costs)
     (case_dir / "answer.md").write_text(_answer_md(answer), encoding="utf-8")
+    if acc.fix_file is not None:
+        _write_fix_file(deps.cfg, *acc.fix_file)
     return answer

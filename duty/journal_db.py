@@ -9,6 +9,7 @@ import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Iterable
 
 from model import Answer, Task
 
@@ -90,11 +91,16 @@ def set_action(conn: sqlite3.Connection, task_id: str, action: str) -> None:
     conn.commit()
 
 
-def same_scenario_last_hour(conn: sqlite3.Connection, scenario_id: str, now: datetime) -> int:
+def same_scenario_last_hour(conn: sqlite3.Connection, scenario_id: str, now: datetime,
+                            exclude: Iterable[str] = ()) -> int:
+    """Случаи сценария за час. `exclude` — id заданий, которые не считать (текущее и его
+    родитель: продолжение — тот же инцидент, а не второй)."""
     since = _iso(now - timedelta(hours=1))
-    row = conn.execute(
-        "SELECT COUNT(*) FROM cases WHERE scenario_id = ? AND received_at > ?", (scenario_id, since)
-    ).fetchone()
+    skip = sorted({t for t in exclude if t})
+    sql = "SELECT COUNT(*) FROM cases WHERE scenario_id = ? AND received_at > ?"
+    if skip:
+        sql += f" AND task_id NOT IN ({', '.join('?' * len(skip))})"
+    row = conn.execute(sql, (scenario_id, since, *skip)).fetchone()
     return row[0]
 
 
