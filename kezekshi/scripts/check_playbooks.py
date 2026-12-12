@@ -775,6 +775,9 @@ def check_scenario(s: Scenario, query_ids: set, write_tables: set, query_params:
                 add("fix требует risk: data", where)
             for issue in _fix_problems(o.fix, query_ids, write_tables, aliases, inputs, query_params):
                 add(issue, where)
+        if o.fix is not None and o.evict is not None:
+            # исполнитель отдаёт одну кнопку на исход: при обоих сброс кеша потерялся бы
+            add("fix и evict в одном исходе нельзя: одна кнопка на исход", where)
         if o.evict is not None:
             if o.risk != "data":
                 add("evict требует risk: data", where)

@@ -67,6 +67,11 @@ class CheckEvictTests(unittest.TestCase):
             s = with_outcomes(evict_outcome(key), LAST)
             self.assertEqual(joined(s), "", key)
 
+    def test_fix_and_evict_in_one_outcome_rejected(self):
+        o = Outcome("rows(groups) == 0", "Қосылды.", "", "data", None, FIX, "userProfileCache::{student.id}")
+        s = with_outcomes(o, LAST)
+        self.assertIn("fix и evict в одном исходе нельзя", joined(s, {"group_students"}))
+
     def test_evict_needs_risk_data(self):
         for risk in (None, "money"):
             s = with_outcomes(evict_outcome("userProfileCache::{student.id}", risk), LAST)
