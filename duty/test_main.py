@@ -28,6 +28,7 @@ class Cfg:
         self.cases_dir = Path(d) / "cases"
         self.journal_path = Path(d) / "journal.sqlite"
         self.fixes_dir = Path(d) / "fixes"
+        self.agent_home = Path(d) / "agent-home"
         self.day_alert_usd, self.month_alert_usd = 5.0, 150.0
         self.cases_dir.mkdir()
         self.fixes_dir.mkdir()
@@ -327,6 +328,31 @@ class SchedulerTest(unittest.IsolatedAsyncioTestCase):
         await self.tick(utc(12, 12))
         self.assertFalse(old.exists())
         self.assertIn("cleanup:2026-12-12", self.sent)
+
+    async def test_cleanup_prunes_agent_home_and_case_index(self):
+        home = self.cfg.agent_home / "projects" / "p"
+        home.mkdir(parents=True)
+        transcript = home / "s.jsonl"
+        transcript.write_text("{}")
+        t = (utc(12, 12) - timedelta(days=40)).timestamp()
+        os.utime(transcript, (t, t))
+        (self.cfg.cases_dir / "7").mkdir()
+        idx = self.cfg.journal_path.with_name("case_index.jsonl")
+        idx.write_text("\n".join([
+            json.dumps({"taskId": "old", "caseRef": "1", "at": "2026-10-01T00:00:00+00:00"}),
+            json.dumps({"taskId": "new", "caseRef": "2", "at": "2026-12-10T00:00:00+00:00"}),
+            json.dumps({"taskId": "legacy-gone", "caseRef": "3"}),
+            json.dumps({"taskId": "legacy-kept", "caseRef": "7"}),
+        ]) + "\n")
+        await self.tick(utc(12, 12))
+        self.assertFalse(transcript.exists())
+        kept = [json.loads(x)["taskId"] for x in idx.read_text().splitlines()]
+        self.assertEqual(kept, ["new", "legacy-kept"])
+
+    def test_remember_case_writes_timestamp(self):
+        main._remember_case(self.deps, {}, "t9", "12")
+        line = self.cfg.journal_path.with_name("case_index.jsonl").read_text().splitlines()[-1]
+        self.assertEqual(json.loads(line)["at"], utc(12, 12).isoformat())
 
     async def test_old_state_keys_pruned(self):
         self.sent.update({"evening:2026-09-01", "cost-month:2026-09", "evening:2026-12-01", "cost-month:2026-11"})

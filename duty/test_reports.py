@@ -232,6 +232,38 @@ class CleanupTest(unittest.TestCase):
             with self.assertLogs("kezekshi.reports", "WARNING"):
                 self.assertEqual(reports.cleanup(self.cases, self.fixes, NOW), 0)
 
+    def test_agent_home_old_transcripts_pruned(self):
+        home = Path(self.tmp.name) / "agent-home"
+        proj = home / "projects" / "-var-lib-kezekshi-cases-101"
+        proj.mkdir(parents=True)
+        old, fresh, cfg = proj / "s1.jsonl", proj / "s2.jsonl", home / ".claude.json"
+        for f in (old, fresh, cfg):
+            f.write_text("{}")
+        self.age(old, 40)
+        self.age(fresh, 3)
+        self.assertEqual(reports.cleanup(self.cases, self.fixes, NOW, agent_home=home), 1)
+        self.assertFalse(old.exists())
+        self.assertTrue(fresh.exists())
+        self.assertTrue(cfg.exists())
+        fresh.unlink()
+        self.age(cfg, 1)
+        reports.cleanup(self.cases, self.fixes, NOW, agent_home=home)
+        self.assertFalse((home / "projects").exists())  # пустые папки убраны
+        self.assertTrue(home.exists())
+
+    def test_agent_home_symlinks_not_followed(self):
+        home = Path(self.tmp.name) / "agent-home"
+        home.mkdir()
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        keep = outside / "keep.jsonl"
+        keep.write_text("x")
+        self.age(keep, 90)
+        (home / "lnk").symlink_to(outside, target_is_directory=True)
+        (home / "f").symlink_to(keep)
+        reports.cleanup(self.cases, self.fixes, NOW, agent_home=home)
+        self.assertTrue(keep.exists())
+
     def test_missing_dirs_ok(self):
         self.assertEqual(reports.cleanup(self.cases / "nope", self.fixes / "nope", NOW), 0)
 

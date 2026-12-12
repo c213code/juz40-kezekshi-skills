@@ -23,6 +23,7 @@
 | случаи, журнал | `/var/lib/kezekshi/{cases,journal}` | `kezekshi`, 750 |
 | файлы правок | `/var/lib/kezekshi/fixes` | `kezekshi:kezekshi-fix`, 2750 (пишет исполнитель, читает fixer) |
 | состояние fixer | `/var/lib/kezekshi/fixer-state` | `kezekshi-fix`, 700 |
+| домашняя папка агента (сессии Agent SDK, `KEZEKSHI_AGENT_HOME`) | `/var/lib/kezekshi/agent-home` | `kezekshi`, 700; файлы старше 30 дней удаляет уборка |
 
 Кто что делает:
 
@@ -32,7 +33,7 @@
    `sudo -u kezekshi nano /etc/kezekshi/executor.env`: `SUPPORT_URL`, `SUPPORT_EXECUTOR_TOKEN`, `RO_DSN`, `ANTHROPIC_API_KEY`; по желанию `LOGS_SERVICE_*`, `SENTRY_TOKEN`.
    `sudo -u kezekshi-fix nano /etc/kezekshi/fixer.env`: `SUPPORT_URL`, `SUPPORT_FIXER_TOKEN`, `RW_DSN`, `RO_DSN`, `ANTHROPIC_API_KEY`, `PLATFORM_URL`, `PLATFORM_ADMIN_TOKEN`. Пароль записи и токен платформы есть только здесь. Пути уже вписаны.
 4. **Владелец**: копии продуктовых репозиториев и таймер (шаги 4 ниже), права на чтение у `kezekshi-git`.
-5. **Проверка**: `bash deploy/check.sh` (нужен sudo без пароля, иначе проверки служебных пользователей пропускаются). Проверяет: реплика отвечает ролью только на чтение; `kezekshi` не читает `fixer.env`; `kezekshi-fix` не пишет в `fixes` и не меняет venv; ссылок наружу в копиях кода нет; Support отвечает на heartbeat обоими токенами. Один платный запуск агента (до $0.05, текст и картинка) делает `bash deploy/check.sh --smoke-agent`. Если SDK требует отдельный CLI, поставить `npm i -g @anthropic-ai/claude-code` и повторить.
+5. **Проверка**: `bash deploy/check.sh` (нужен sudo без пароля, иначе проверки служебных пользователей пропускаются). Проверяет: реплика отвечает ролью только на чтение; `kezekshi` не читает `fixer.env`; `kezekshi-fix` не пишет в `fixes` и не меняет venv; ссылок наружу в копиях кода нет; Support отвечает на heartbeat обоими токенами. Платный запуск агента (до $0.10: текст, картинка и продолжение сессии, как у уточнений) делает `bash deploy/check.sh --smoke-agent`. Если SDK требует отдельный CLI, поставить `npm i -g @anthropic-ai/claude-code` и повторить.
 6. **Владелец запускает службы**: `sudo systemctl enable --now kezekshi-executor kezekshi-fixer`. Журнал: `journalctl -u kezekshi-executor -f`.
 7. **Приёмка части A**: `duty/replay.py` с реальной репликой выбирает те же сценарии и исходы, что фикстуры `eval/scenarios/`, и не хуже прогона 11.12 на `eval/cases/` (59 из 60). Включение в Support: сначала B7 (флаги `dutyAgentEnabled`, `dutyEnabled`), затем правки по C8.
 

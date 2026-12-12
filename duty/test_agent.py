@@ -155,6 +155,13 @@ class BuildOptionsTest(unittest.TestCase):
         for name in ("RO_DSN", "SUPPORT_EXECUTOR_TOKEN", "LOGS_SERVICE_TOKEN", "SENTRY_TOKEN"):
             self.assertEqual(o.env.get(name, ""), "")
 
+    def test_env_sets_writable_agent_home(self):
+        from agent import agent_env
+        home = Path(self._tmp.name) / "agent-home"
+        env = agent_env(make_cfg(Path(self._tmp.name), agent_home=home))
+        self.assertEqual(env["HOME"], str(home))
+        self.assertEqual(env["CLAUDE_CONFIG_DIR"], str(home))
+
     def test_env_blanks_inherited_secrets(self):
         from unittest import mock
         with mock.patch.dict("os.environ", {"RO_DSN": "postgresql://x:LEAK@h/db"}):

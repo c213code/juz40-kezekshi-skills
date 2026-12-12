@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Проверка готовности VM. Запускает дежурный или владелец под своим пользователем:
 #   bash deploy/check.sh                 обычная проверка
-#   bash deploy/check.sh --smoke-agent   плюс один запуск агента (Agent SDK), стоит до $0.05
+#   bash deploy/check.sh --smoke-agent   плюс запуск агента (Agent SDK) и продолжение его сессии, стоит до $0.10
 # Проверки служебных пользователей идут через sudo -n (или напрямую от root); без sudo они
 # пропускаются с пометкой «?». Ничего не меняет. Код выхода 0, если всё обязательное в порядке.
 set -uo pipefail
@@ -174,6 +174,8 @@ PYEOF
     st_mode=$(stat -c '%a %U' "$VAR/fixer-state" 2>/dev/null || echo "нет")
     [ "$st_mode" = "700 kezekshi-fix" ] && ok "fixer-state: $st_mode" || bad "fixer-state: $st_mode, нужно 700 kezekshi-fix"
     as_user kezekshi ls "$VAR/fixer-state" >/dev/null 2>&1 && bad "kezekshi читает fixer-state" || ok "kezekshi не читает fixer-state"
+    ah_mode=$(stat -c '%a %U' "$VAR/agent-home" 2>/dev/null || echo "нет")
+    [ "$ah_mode" = "700 kezekshi" ] && ok "agent-home: $ah_mode" || bad "agent-home: $ah_mode, нужно 700 kezekshi"
 
     # 4. Support отвечает на heartbeat обоими токенами
     hb() {  # $1 пользователь, $2 копия кода, $3 env, $4 имя переменной с токеном
@@ -211,7 +213,7 @@ PYEOF
         [ "$outside" -eq 0 ] && ok "$m: ссылок наружу нет" || bad "$m: ссылок наружу: $outside"
     done
 
-    # 6. Agent SDK без окна (по флагу, платный: до $0.05)
+    # 6. Agent SDK без окна и продолжение сессии (по флагу, платный: до $0.10)
     if [ "$SMOKE" -eq 1 ]; then
         tmp=$(as_user kezekshi mktemp -d /tmp/kezekshi-smoke.XXXXXX)
         r=$(as_user kezekshi "$PY" -I - "$EXEC_REPO" "$ETC/executor.env" "$tmp" 2>&1 <<'PYEOF'
@@ -234,19 +236,23 @@ def png(path):  # сплошной красный квадрат 32x32, без �
 png(work / "pic.png")
 (work / "note.txt").write_text("кодовое слово: тест-47")
 
-async def main():
+# Та же домашняя папка, что у исполнителя (duty/agent.py agent_env): там SDK хранит сессии.
+home = env.get("KEZEKSHI_AGENT_HOME") or "/var/lib/kezekshi/agent-home"
+
+async def ask(prompt, resume=None):
     opts = ClaudeAgentOptions(model="claude-sonnet-5-5", max_budget_usd=0.05, max_turns=4,
                               tools=["Read"], allowed_tools=["Read"], setting_sources=[],
-                              cwd=work, env={"ANTHROPIC_API_KEY": env["ANTHROPIC_API_KEY"]})
-    prompt = ("Прочитай файлы note.txt и pic.png. Ответь одной строкой: кодовое слово из note.txt "
-              "и цвет картинки (по-английски одним словом).")
+                              cwd=work, resume=resume,
+                              env={"ANTHROPIC_API_KEY": env["ANTHROPIC_API_KEY"],
+                                   "HOME": home, "CLAUDE_CONFIG_DIR": home})
     res = None
     async for m in query(prompt=prompt, options=opts):
         if isinstance(m, ResultMessage):
             res = m
     return res
 
-res = asyncio.run(main())
+res = asyncio.run(ask("Прочитай файлы note.txt и pic.png. Ответь одной строкой: кодовое слово из "
+                      "note.txt и цвет картинки (по-английски одним словом)."))
 if res is None or res.is_error:
     print("НЕТ агент не вернул результат"); sys.exit(1)
 text = (res.result or "").lower()
@@ -257,12 +263,18 @@ if "47" not in text: problems.append("текстовый файл не проч�
 if "red" not in text: problems.append("картинка не прочитана")
 if problems:
     print("НЕТ " + "; ".join(problems)); sys.exit(1)
-print("ok агент ответил, картинка прочитана, стоимость $%.4f" % cost)
+# Продолжение сессии, как у уточнений: без записываемой домашней папки оно падает.
+again = asyncio.run(ask("Какое кодовое слово ты назвал? Ответь только им, файлы не читай.",
+                        resume=res.session_id))
+if again is None or again.is_error or "47" not in (again.result or ""):
+    print("НЕТ продолжение сессии не сработало: проверь %s (владелец kezekshi, 0700)" % home); sys.exit(1)
+cost += again.total_cost_usd or 0.0
+print("ok агент ответил, картинка прочитана, сессия продолжена, стоимость $%.4f" % cost)
 PYEOF
         ) && ok "${r#ok }" || bad "агент (Agent SDK): ${r#НЕТ }"
         as_user kezekshi rm -rf "$tmp"
     else
-        warn "Agent SDK не проверялся: запусти с --smoke-agent (до \$0.05)"
+        warn "Agent SDK не проверялся: запусти с --smoke-agent (до \$0.10)"
     fi
 fi
 

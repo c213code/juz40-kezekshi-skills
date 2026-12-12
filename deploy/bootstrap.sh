@@ -47,8 +47,8 @@ chown root:"$GROUP" "$ROOT" "$ROOT"/skills "$ROOT"/work "$ETC"
 chmod 755 "$ROOT" "$ROOT"/skills "$ROOT"/work
 chown "$GIT_USER":"$GROUP" "$ROOT"/repos && chmod 755 "$ROOT"/repos
 chown root:"$GROUP" "$ROOT"/cases && chmod 2775 "$ROOT"/cases   # дежурные пишут только сюда
-# 751: служебные пользователи (не в группе kezekshi) проходят в папку к своему env, но не видят список;
-# файлы внутри закрыты своими правами (0600 / 0640).
+# 751: группа kezekshi (дежурные и исполнитель) видит список; kezekshi-fix (не в группе) только
+# проходит к своему fixer.env. Файлы внутри закрыты своими правами (env 0640, executor.env и fixer.env 0600).
 chmod 751 "$ETC"
 
 echo "== 4. Окружение"
@@ -69,7 +69,7 @@ cat > /etc/profile.d/kezekshi.sh <<'EOF'
 if [ -r /etc/kezekshi/env ]; then set -a; . /etc/kezekshi/env; set +a; fi
 EOF
 
-echo "== 6. Пользователи исполнителя и процесса правок"
+echo "== 5. Пользователи исполнителя и процесса правок"
 groupadd -f "$FIX_GROUP"
 id "$EXEC_USER" >/dev/null 2>&1 || adduser --system --ingroup "$GROUP" \
     --home /nonexistent --no-create-home --shell /usr/sbin/nologin "$EXEC_USER" >/dev/null
@@ -80,7 +80,7 @@ for u in "$EXEC_USER" "$FIX_USER"; do
     id -nG "$u" | tr ' ' '\n' | grep -qx sudo && { echo "ОШИБКА: $u в группе sudo"; exit 1; }
 done
 
-echo "== 7. Папки данных ($VAR)"
+echo "== 6. Папки данных ($VAR)"
 install -d -m 755 -o root -g root "$VAR"
 install -d -m 750 -o "$EXEC_USER" -g "$GROUP" "$VAR/cases" "$VAR/journal"
 # fixes: пишет исполнитель, читает fixer (группа). setgid 2: файлы наследуют группу kezekshi-fix.
@@ -90,8 +90,12 @@ chown "$EXEC_USER":"$FIX_GROUP" "$VAR/fixes"
 # Состояние процесса правок: только он сам.
 install -d -m 700 -o "$FIX_USER" -g "$FIX_GROUP" "$VAR/fixer-state"
 chmod 700 "$VAR/fixer-state"
+# Домашняя папка агента (HOME и CLAUDE_CONFIG_DIR процесса Agent SDK): сессии для продолжения
+# по уточнениям. В расшифровках данные учеников — только исполнитель; уборка чистит старше 30 дней.
+install -d -m 700 -o "$EXEC_USER" -g "$GROUP" "$VAR/agent-home"
+chmod 700 "$VAR/agent-home"
 
-echo "== 8. Файлы окружения (шаблоны, значения вводит владелец)"
+echo "== 7. Файлы окружения (шаблоны, значения вводит владелец)"
 # Пути уже вписаны, секреты пустые. Существующие файлы не перезаписываются, но права
 # и владелец выставляются каждый раз: duty/config.py отказывается читать файл шире 0600.
 if [ ! -f "$ETC/executor.env" ]; then
@@ -110,6 +114,8 @@ KEZEKSHI_MIRRORS=/srv/kezekshi/repos/juz40:/srv/kezekshi/repos/juz40-front:/srv/
 KEZEKSHI_CASES_DIR=/var/lib/kezekshi/cases
 KEZEKSHI_FIXES_DIR=/var/lib/kezekshi/fixes
 KEZEKSHI_JOURNAL=/var/lib/kezekshi/journal/journal.sqlite
+# Домашняя папка процесса агента (сессии Agent SDK)
+KEZEKSHI_AGENT_HOME=/var/lib/kezekshi/agent-home
 # Логи (по желанию)
 LOGS_SERVICE_URL=
 LOGS_SERVICE_TOKEN=
@@ -147,7 +153,7 @@ fi
 chown "$EXEC_USER":"$GROUP" "$ETC/executor.env" && chmod 600 "$ETC/executor.env"
 chown "$FIX_USER":"$FIX_GROUP" "$ETC/fixer.env" && chmod 600 "$ETC/fixer.env"
 
-echo "== 9. Виртуальные окружения Python (два, у каждой службы своё)"
+echo "== 8. Виртуальные окружения Python (два, у каждой службы своё)"
 install -d -m 755 -o root -g root "$OPT" "$OPT_FIX"
 # Оба venv принадлежат root: служебные пользователи запускают, но не могут изменить.
 # Иначе исполнитель (под агентом) мог бы подменить код, который запустит fixer с паролем записи.
@@ -164,7 +170,7 @@ if ! find "$OPT/venv" -path '*claude_agent_sdk*' -name claude -type f 2>/dev/nul
     echo "ВНИМАНИЕ: CLI для Agent SDK не найден ни в пакете, ни в PATH. Запусти check.sh --smoke-agent."
 fi
 
-echo "== 10. Копии репозитория навыков (исполнителю и процессу правок раздельно)"
+echo "== 9. Копии репозитория навыков (исполнителю и процессу правок раздельно)"
 # Клонирует служебный пользователь $GIT_USER: код принадлежит ему и для служб только читается,
 # исполнитель не может подменить код процесса правок (и наоборот).
 for dir in "$OPT/repo" "$OPT_FIX/repo"; do
@@ -181,13 +187,13 @@ for dir in "$OPT/repo" "$OPT_FIX/repo"; do
     fi
 done
 
-echo "== 11. systemd-юниты (установлены, НЕ включены)"
+echo "== 10. systemd-юниты (установлены, НЕ включены)"
 for unit in kezekshi-executor.service kezekshi-fixer.service; do
     [ -f "$HERE/$unit" ] || { echo "нет $HERE/$unit"; exit 1; }
     install -m 644 -o root -g root "$HERE/$unit" "/etc/systemd/system/$unit"
 done
 
-echo "== 12. Таймер обновления кода (каждые 15 минут)"
+echo "== 11. Таймер обновления кода (каждые 15 минут)"
 cat > /usr/local/sbin/kezekshi-update-code.sh <<EOF
 #!/bin/sh
 # Копии кода продукта: fetch. Копии репозитория навыков для служб: fast-forward.

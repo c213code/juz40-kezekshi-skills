@@ -7,6 +7,9 @@ from pathlib import Path
 from typing import Mapping
 
 
+DEFAULT_AGENT_HOME = Path("/var/lib/kezekshi/agent-home")
+
+
 class ConfigError(Exception):
     """Настройки неполные или небезопасные."""
 
@@ -70,6 +73,10 @@ class Config:
     sentry_token: str | None = field(repr=False)
     day_alert_usd: float = 5.0
     month_alert_usd: float = 150.0
+    # Домашняя папка процесса агента (HOME и CLAUDE_CONFIG_DIR): там Agent SDK хранит
+    # сессии для продолжения по уточнениям. В расшифровках есть данные учеников —
+    # уборка удаляет файлы старше 30 дней.
+    agent_home: Path = DEFAULT_AGENT_HOME
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Config":
@@ -91,6 +98,7 @@ class Config:
             sentry_token=env.get("SENTRY_TOKEN") or None,
             day_alert_usd=_number(env, "DAY_ALERT_USD", 5.0),
             month_alert_usd=_number(env, "MONTH_ALERT_USD", 150.0),
+            agent_home=Path(env.get("KEZEKSHI_AGENT_HOME", "").strip() or DEFAULT_AGENT_HOME),
         )
 
     @classmethod

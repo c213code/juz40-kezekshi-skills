@@ -134,9 +134,34 @@ def _older(entry: os.DirEntry, cutoff: float) -> bool:
 TMP_DAYS = 1  # временные папки фото `.photos-*`
 
 
-def cleanup(cases_dir: Path, fixes_dir: Path, now: datetime, days: int = 30) -> int:
+def _prune_tree(root: Path, cutoff: float) -> int:
+    """Удаляет обычные файлы старше `cutoff` по mtime во всём дереве `root`, затем пустые папки
+    (сам `root` остаётся). По ссылкам не ходит и ссылки не трогает."""
+    removed = 0
+    for dirpath, dirnames, filenames in os.walk(root, topdown=False, followlinks=False):
+        for name in filenames:
+            p = os.path.join(dirpath, name)
+            try:
+                st = os.lstat(p)
+                if not os.path.islink(p) and st.st_mtime < cutoff and os.path.isfile(p):
+                    os.unlink(p)
+                    removed += 1
+            except OSError as err:
+                log.warning("уборка: %s не удалён: %s", p, err)
+        if os.path.realpath(dirpath) != os.path.realpath(root):
+            try:
+                if not os.path.islink(dirpath) and not os.listdir(dirpath):
+                    os.rmdir(dirpath)
+            except OSError:
+                pass  # не пусто или нет прав — не важно
+    return removed
+
+
+def cleanup(cases_dir: Path, fixes_dir: Path, now: datetime, days: int = 30,
+            agent_home: Path | None = None) -> int:
     """Удаляет папки случаев (имя — число) и файлы правок `*.json` старше `days` по mtime, а также
-    временные папки `.photos-*` старше суток. Символические ссылки не обходятся и не удаляются.
+    временные папки `.photos-*` старше суток. В `agent_home` (сессии Agent SDK с данными учеников)
+    удаляет файлы старше `days`. Символические ссылки не обходятся и не удаляются.
     Возвращает число удалённого."""
     cutoff = (now - timedelta(days=days)).timestamp()
     tmp_cutoff = (now - timedelta(days=TMP_DAYS)).timestamp()
@@ -170,4 +195,6 @@ def cleanup(cases_dir: Path, fixes_dir: Path, now: datetime, days: int = 30) -> 
                     removed += 1
             except OSError as err:
                 log.warning("уборка: %s не удалён: %s", e.path, err)  # в следующий раз
+    if agent_home is not None and Path(agent_home).is_dir() and not Path(agent_home).is_symlink():
+        removed += _prune_tree(Path(agent_home), cutoff)
     return removed

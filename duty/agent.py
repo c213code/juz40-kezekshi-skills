@@ -174,7 +174,10 @@ _SECRET_LIKE = re.compile(r"TOKEN|PASSWORD|PASSWD|SECRET|DSN|CREDENTIAL|AUTH|API
 
 def agent_env(cfg: Config) -> dict[str, str]:
     """Окружение процесса агента: ключ API ему нужен сам, паролей и токенов нет."""
-    env = {"ANTHROPIC_API_KEY": cfg.anthropic_api_key}
+    home = str(cfg.agent_home)
+    # Своя записываемая домашняя папка: у пользователя kezekshi домашней нет (/nonexistent),
+    # без неё SDK не сохраняет сессии и продолжение по уточнению не работает.
+    env = {"ANTHROPIC_API_KEY": cfg.anthropic_api_key, "HOME": home, "CLAUDE_CONFIG_DIR": home}
     # SDK кладёт options.env поверх os.environ, поэтому секреты, случайно попавшие
     # в окружение исполнителя, затираем пустыми значениями.
     for name in os.environ:

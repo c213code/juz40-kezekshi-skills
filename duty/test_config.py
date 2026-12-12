@@ -49,6 +49,11 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(cfg.day_alert_usd, 5.0)
         self.assertEqual(cfg.month_alert_usd, 150.0)
 
+    def test_agent_home_default_and_override(self):
+        self.assertEqual(Config.from_env(BASE).agent_home, Path("/var/lib/kezekshi/agent-home"))
+        cfg = Config.from_env(dict(BASE, KEZEKSHI_AGENT_HOME="/tmp/h"))
+        self.assertEqual(cfg.agent_home, Path("/tmp/h"))
+
     def test_optional_and_mapping(self):
         env = dict(BASE, KEZEKSHI_MIRRORS="/a:/b", LOGS_SERVICE_URL="u",
                    LOGS_SERVICE_TOKEN="t", SENTRY_TOKEN="s", DAY_ALERT_USD="7")

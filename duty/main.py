@@ -26,7 +26,7 @@ import re
 import shutil
 import signal
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
@@ -80,8 +80,42 @@ def _remember_case(deps: Deps, index: dict[str, str], task_id: str, case_ref: st
     if not case_ref or index.get(task_id) == case_ref:
         return
     index[task_id] = case_ref
+    at = deps.now().isoformat()
     with _index_path(deps).open("a", encoding="utf-8") as f:
-        f.write(json.dumps({"taskId": task_id, "caseRef": case_ref}, ensure_ascii=False) + "\n")
+        f.write(json.dumps({"taskId": task_id, "caseRef": case_ref, "at": at}, ensure_ascii=False) + "\n")
+
+
+def _prune_index(deps: Deps, now: datetime, days: int = 30) -> int:
+    """Убирает из case_index.jsonl строки старше `days` (по полю `at`; у старых строк без `at` —
+    если папки случая уже нет). Переписывает файл атомарно. Возвращает число убранных строк."""
+    path = _index_path(deps)
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return 0
+    cutoff = now - timedelta(days=days)
+    keep: list[str] = []
+    for line in lines:
+        try:
+            d = json.loads(line)
+            at = d.get("at")
+            if at:
+                when = datetime.fromisoformat(at)
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=timezone.utc)
+                if when < cutoff:
+                    continue
+            elif not (Path(deps.cfg.cases_dir) / str(d["caseRef"])).is_dir():
+                continue
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue  # битая строка
+        keep.append(line)
+    dropped = len(lines) - len(keep)
+    if dropped:
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text("".join(k + "\n" for k in keep), encoding="utf-8")
+        os.replace(tmp, path)
+    return dropped
 
 
 async def _sleep(stop: asyncio.Event, seconds: float) -> None:
@@ -221,8 +255,10 @@ async def scheduler_tick(deps: Deps, support: SupportClient, now: datetime, sent
         key = f"cleanup:{today}"
         if key in sent:
             return
-        n = await asyncio.to_thread(reports.cleanup, Path(deps.cfg.cases_dir), Path(deps.cfg.fixes_dir), now)
-        log.info("уборка: удалено %d", n)
+        n = await asyncio.to_thread(reports.cleanup, Path(deps.cfg.cases_dir), Path(deps.cfg.fixes_dir), now,
+                                    agent_home=Path(deps.cfg.agent_home))
+        n_index = _prune_index(deps, now)  # в потоке цикла: пишет в тот же файл, что _remember_case
+        log.info("уборка: удалено %d, строк индекса случаев %d", n, n_index)
         sent.add(key)
         _save_sent(path, sent)
 
