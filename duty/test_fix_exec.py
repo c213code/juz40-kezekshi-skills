@@ -1,10 +1,12 @@
 import importlib.util
+import json
 import os
 import sys
 import time
 import unittest
 import uuid
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -27,6 +29,14 @@ def _load_gen():
 
 # --- поддельное подключение ------------------------------------------------
 
+def _text(row):
+    """Как отдаёт сервер: to_jsonb(...)::text (строки с готовым текстом не трогаем)."""
+    return row if row is None or isinstance(row, str) else json.dumps(row)
+
+
+def _loads(v):
+    return json.loads(v, parse_float=Decimal) if isinstance(v, str) and v[:1] in "{[" else v
+
 class FakeCursor:
     def __init__(self, conn):
         self.conn = conn
@@ -45,14 +55,14 @@ class FakeCursor:
         elif "attgenerated" in sql:
             self._rows = [(x,) for x in c.generated.get(params["t"], [])]
         elif "FOR UPDATE" in sql:
-            self._rows = [(r,) for r in (c.locked.pop(0) if c.locked else [])]
+            self._rows = [(_text(r),) for r in (c.locked.pop(0) if c.locked else [])]
         elif "RETURNING" in sql:
-            self._rows = [(r,) for r in (c.returning.pop(0) if c.returning else [])]
+            self._rows = [(_text(r),) for r in (c.returning.pop(0) if c.returning else [])]
         elif "min(created_at)" in sql:
             info = c.fixes.get(params[0])
             self._rows = [info] if info else [(None, 0)]
         elif "FROM kezekshi_fix_backup" in sql:
-            self._rows = list(c.backups)
+            self._rows = [(i, t, op, _text(pk), _text(o), _text(n)) for i, t, op, pk, o, n in c.backups]
         else:
             self._rows = []
 
@@ -107,12 +117,14 @@ class ExecuteFixFakeTest(unittest.TestCase):
         self.assertEqual(s[2], "SET LOCAL statement_timeout = '10s'")
         self.assertEqual(conn.log[3], ("SELECT pg_try_advisory_xact_lock(%s)", (LOCK_KEY,)))
         self.assertIn("indisprimary", s[4])
-        self.assertEqual(conn.log[5], ('SELECT to_jsonb("users".*) FROM "users" WHERE id = %(id)s FOR UPDATE', {"id": "5"}))
-        self.assertEqual(conn.log[6], ('UPDATE users SET a = %(a)s WHERE id = %(id)s RETURNING to_jsonb("users".*)',
+        self.assertEqual(conn.log[5], ('SELECT to_jsonb("users".*)::text FROM "users" WHERE id = %(id)s FOR UPDATE',
+                                       {"id": "5"}))
+        self.assertEqual(conn.log[6], ('UPDATE users SET a = %(a)s WHERE id = %(id)s RETURNING to_jsonb("users".*)::text',
                                        {"a": "1", "id": "5"}))
         self.assertTrue(s[7].startswith("INSERT INTO kezekshi_fix_backup"))
-        self.assertEqual([_obj(v) for v in conn.log[7][1]],
-                         ["f1", "users", "update", {"id": 5}, {"id": 5, "a": 0}, {"id": 5, "a": 1}])
+        self.assertIn("jsonb_each(%s::jsonb)", s[7])  # pk собирает сервер
+        self.assertEqual([_loads(v) for v in conn.log[7][1]],
+                         ["f1", "users", "update", {"id": 5, "a": 1}, ["id"], {"id": 5, "a": 0}, {"id": 5, "a": 1}])
         self.assertEqual(s[8:], ["COMMIT"])
         self.assertEqual(verified, [1])
 
@@ -154,12 +166,12 @@ class ExecuteFixFakeTest(unittest.TestCase):
                         returning=[[{"id": 5, "a": 0}], [{"id": 7, "a": 1}]])
         res = execute_fix(conn, "f2", [DEL, INS], {"id": "5", "a": "1"}, 2, lambda: [])
         self.assertTrue(res.ok, res.reason)
-        backups = [[_obj(v) for v in p] for s, p in conn.log if s.startswith("INSERT INTO kezekshi_fix_backup")]
-        self.assertEqual(backups, [["f2", "users", "delete", {"id": 5}, {"id": 5, "a": 0}, None],
-                                   ["f2", "users", "insert", {"id": 7}, None, {"id": 7, "a": 1}]])
+        backups = [[_loads(v) for v in p] for s, p in conn.log if s.startswith("INSERT INTO kezekshi_fix_backup")]
+        self.assertEqual(backups, [["f2", "users", "delete", {"id": 5, "a": 0}, ["id"], {"id": 5, "a": 0}, None],
+                                   ["f2", "users", "insert", {"id": 7, "a": 1}, ["id"], None, {"id": 7, "a": 1}]])
         # у INSERT нет SELECT … FOR UPDATE
         self.assertEqual(sum("FOR UPDATE" in s for s in conn.sqls()), 1)
-        self.assertIn('INSERT INTO users (id, a) VALUES (%(id)s, %(a)s) RETURNING to_jsonb("users".*)', conn.sqls())
+        self.assertIn('INSERT INTO users (id, a) VALUES (%(id)s, %(a)s) RETURNING to_jsonb("users".*)::text', conn.sqls())
 
     def test_update_changing_primary_key_refused(self):
         conn = FakeConn(locked=[[{"id": 5, "a": 0}]], returning=[[{"id": 9, "a": 0}]])
@@ -167,6 +179,25 @@ class ExecuteFixFakeTest(unittest.TestCase):
         self.assertFalse(res.ok)
         self.assertIn("первичный ключ", res.reason)
         self.assertEqual(conn.sqls()[-1], "ROLLBACK")
+
+    def test_stmt_with_problems_refused(self):
+        bad = Stmt("update", "users", UPD.sql, UPD.where_sql, ("функции foo() нет в белом списке",))
+        conn = FakeConn()
+        res = execute_fix(conn, "f1", [bad], PARAMS, 1, lambda: [])
+        self.assertFalse(res.ok)
+        self.assertIn("foo()", res.reason)
+        self.assertEqual(conn.sqls()[-1], "ROLLBACK")
+        self.assertFalse(any(x.startswith("UPDATE") for x in conn.sqls()))
+
+    def test_numeric_text_passes_through_untouched(self):
+        big = '{"a": 0.10000000000000000001, "id": 12345678901234567.891}'
+        new = '{"a": 2, "id": 12345678901234567.891}'
+        conn = FakeConn(locked=[[big]], returning=[[new]])
+        res = execute_fix(conn, "f1", [UPD], PARAMS, 1, lambda: [])
+        self.assertTrue(res.ok, res.reason)
+        backup = next(p for s, p in conn.log if s.startswith("INSERT INTO kezekshi_fix_backup"))
+        self.assertEqual(backup[5], big)  # старая строка — тот же текст, что дал сервер
+        self.assertEqual(backup[6], new)
 
     def test_lock_timeout_error(self):
         import psycopg.errors as pe
@@ -198,7 +229,7 @@ class ExecuteFixFakeTest(unittest.TestCase):
         conn = FakeConn(pk={'"public"."users"': ["id"]}, locked=[[{"id": 5}]], returning=[[{"id": 5}]])
         res = execute_fix(conn, "f1", [st], {"id": "5"}, 1, lambda: [])
         self.assertTrue(res.ok, res.reason)
-        self.assertIn('SELECT to_jsonb("public"."users".*) FROM "public"."users" WHERE id = %(id)s FOR UPDATE',
+        self.assertIn('SELECT to_jsonb("public"."users".*)::text FROM "public"."users" WHERE id = %(id)s FOR UPDATE',
                       conn.sqls())
 
 
@@ -220,6 +251,9 @@ def _backup(id_, op, pk, old, new, table="users"):
     return (id_, table, op, pk, old, new)
 
 
+PK3 = '"id" = (jsonb_populate_record(NULL::"users", (SELECT pk FROM kezekshi_fix_backup WHERE id = %(b_3)s)))."id"'
+
+
 class InverseTest(unittest.TestCase):
     def test_update_back_only_changed_columns(self):
         conn = FakeConn(backups=[_backup(3, "update", {"id": 5}, {"id": 5, "a": 0, "b": "x"},
@@ -230,16 +264,15 @@ class InverseTest(unittest.TestCase):
         self.assertEqual((st.kind, st.table), ("update", "users"))
         self.assertEqual(
             st.sql,
-            'UPDATE "users" SET "a" = (jsonb_populate_record(NULL::"users", %(old_3)s))."a"'
-            ' WHERE ' + st.where_sql)
+            'UPDATE "users" SET "a" = (jsonb_populate_record(NULL::"users",'
+            ' (SELECT old_row FROM kezekshi_fix_backup WHERE id = %(b_3)s)))."a" WHERE ' + st.where_sql)
         self.assertEqual(
             st.where_sql,
-            '"id" = (jsonb_populate_record(NULL::"users", %(pk_3)s))."id"'
-            ' AND (to_jsonb("users".*) -> \'a\') = (%(new_3)s::jsonb -> \'a\')')
-        self.assertEqual({k: _obj(v) for k, v in p.items()},
-                         {"old_3": {"id": 5, "a": 0, "b": "x"}, "pk_3": {"id": 5}, "new_3": {"id": 5, "a": 1, "b": "x"}})
+            PK3 + ' AND (to_jsonb("users".*) -> \'a\') ='
+            ' ((SELECT new_row FROM kezekshi_fix_backup WHERE id = %(b_3)s) -> \'a\')')
+        self.assertEqual(p, {"b_3": 3})
         sql, params = conn.log[0]
-        self.assertIn("kezekshi_fix_backup", sql)
+        self.assertIn("old_row::text", sql)
         self.assertIn("ORDER BY id DESC", sql)
         self.assertEqual(params, ("f1",))
 
@@ -248,9 +281,9 @@ class InverseTest(unittest.TestCase):
         (st, p), = inverse(conn, "f1")
         self.assertEqual(st.kind, "delete")
         self.assertEqual(st.sql, 'DELETE FROM "users" WHERE ' + st.where_sql)
-        self.assertEqual(st.where_sql, '"id" = (jsonb_populate_record(NULL::"users", %(pk_4)s))."id"'
-                                       ' AND to_jsonb("users".*) = %(new_4)s::jsonb')
-        self.assertEqual(set(p), {"pk_4", "new_4"})
+        self.assertEqual(st.where_sql, PK3.replace("b_3", "b_4") +
+                         ' AND to_jsonb("users".*) = (SELECT new_row FROM kezekshi_fix_backup WHERE id = %(b_4)s)')
+        self.assertEqual(p, {"b_4": 4})
 
     def test_insert_deleted_skips_generated(self):
         conn = FakeConn(backups=[_backup(5, "delete", {"id": 5}, {"id": 5, "a": 0, "g": 10}, None)],
@@ -258,8 +291,23 @@ class InverseTest(unittest.TestCase):
         (st, p), = inverse(conn, "f1")
         self.assertEqual((st.kind, st.where_sql), ("insert", None))
         self.assertEqual(st.sql, 'INSERT INTO "users" ("id", "a") OVERRIDING SYSTEM VALUE'
-                                 ' SELECT r."id", r."a" FROM jsonb_populate_record(NULL::"users", %(old_5)s) r')
-        self.assertEqual(_obj(p["old_5"]), {"id": 5, "a": 0, "g": 10})
+                                 ' SELECT r."id", r."a" FROM jsonb_populate_record(NULL::"users",'
+                                 ' (SELECT old_row FROM kezekshi_fix_backup WHERE id = %(b_5)s)) r')
+
+    def test_update_skips_generated_changed_columns(self):
+        conn = FakeConn(backups=[_backup(6, "update", {"id": 5}, {"id": 5, "a": 1, "g": 2},
+                                         {"id": 5, "a": 2, "g": 4})],
+                        generated={'"users"': ["g"]})
+        (st, _), = inverse(conn, "f1")
+        self.assertNotIn('"g"', st.sql)
+        self.assertNotIn("'g'", st.sql)
+
+    def test_numeric_compared_exactly(self):
+        # как float эти числа равны; как Decimal — нет: столбец изменён
+        conn = FakeConn(backups=[_backup(7, "update", {"id": 1},
+                                         '{"a": 12345678901234567.891, "id": 1}',
+                                         '{"a": 12345678901234567.892, "id": 1}')])
+        self.assertEqual(len(inverse(conn, "f1")), 1)
 
     def test_order_follows_backup_desc_and_noop_skipped(self):
         conn = FakeConn(backups=[
@@ -268,13 +316,12 @@ class InverseTest(unittest.TestCase):
             _backup(7, "update", {"id": 5}, {"id": 5, "a": 0}, {"id": 5, "a": 1}),
         ])
         pairs = inverse(conn, "f1")
-        self.assertEqual([sorted(p) for _, p in pairs], [["new_9", "old_9", "pk_9"], ["new_7", "old_7", "pk_7"]])
+        self.assertEqual([p for _, p in pairs], [{"b_9": 9}, {"b_7": 7}])
 
     def test_composite_key_and_quoted_columns(self):
         conn = FakeConn(backups=[_backup(1, "insert", {"a": 1, 'b"c': 2}, None, {"a": 1, 'b"c': 2})])
         (st, _), = inverse(conn, "f1")
-        self.assertIn('"a" = (jsonb_populate_record(NULL::"users", %(pk_1)s))."a" AND '
-                      '"b""c" = (jsonb_populate_record(NULL::"users", %(pk_1)s))."b""c"', st.where_sql)
+        self.assertIn('."a" AND "b""c" = (jsonb_populate_record', st.where_sql)
 
     def test_column_name_with_quote_in_literal(self):
         conn = FakeConn(backups=[_backup(2, "update", {"id": 1}, {"id": 1, "it's": 0}, {"id": 1, "it's": 1})])
@@ -313,7 +360,29 @@ class RollbackFixFakeTest(unittest.TestCase):
         res = rollback_fix(conn, "f1", NOW)
         self.assertFalse(res.ok)
         self.assertEqual(res.reason, "строку уже меняли после правки, откат только с ноутбука")
-        self.assertEqual(conn.sqls()[-1], "ROLLBACK")
+        self.assertIn("ROLLBACK", conn.sqls())
+        self.assertNotIn("COMMIT", conn.sqls())
+
+    def test_two_rollbacks_race(self):
+        conn = self._conn(NOW - timedelta(hours=1), [_backup(1, "insert", {"id": 7}, None, {"id": 7, "a": 1})],
+                          returning=[[]])
+        orig = FakeCursor.execute
+
+        def execute(cur, sql, params=None):
+            if sql == "ROLLBACK":  # пока шёл этот откат, другой успел закоммитить свой
+                conn.fixes["rollback:f1"] = (NOW, 1)
+            return orig(cur, sql, params)
+        FakeCursor.execute = execute
+        try:
+            res = rollback_fix(conn, "f1", NOW)
+        finally:
+            FakeCursor.execute = orig
+        self.assertEqual((res.ok, res.reason), (False, "правку уже откатывали"))
+
+    def test_sets_autocommit_first(self):
+        conn = FakeConn()
+        rollback_fix(conn, "f1", NOW)
+        self.assertTrue(conn.autocommit)
 
     def test_success_backups_under_rollback_id(self):
         conn = self._conn(NOW - timedelta(hours=1), [_backup(1, "insert", {"id": 7}, None, {"id": 7, "a": 1})],
@@ -335,6 +404,28 @@ class GenGrantsTest(unittest.TestCase):
         self.assertNotIn("комментарий", out.split("\n")[-1])
         self.assertIn("pg_get_serial_sequence", out)
         self.assertIn("\\gexec", out)
+
+    def test_read_tables(self):
+        gen = _load_gen()
+        out = gen.render(["users"], ["# только чтение", "groups", "users"])
+        self.assertIn("GRANT SELECT ON TABLE public.groups TO kezekshi_fix;", out)
+        self.assertNotIn("GRANT SELECT ON TABLE public.users", out)  # уже есть полные права
+        self.assertIn("ON TABLE public.users TO kezekshi_fix;", out)
+
+    def test_cli_read_tables(self):
+        import contextlib
+        import io
+        import tempfile
+        gen = _load_gen()
+        with tempfile.TemporaryDirectory() as d:
+            w, r = Path(d) / "w.txt", Path(d) / "r.txt"
+            w.write_text("users\n", encoding="utf-8")
+            r.write_text("lessons\n", encoding="utf-8")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = gen.main(["gen", str(w), "--read-tables", str(r)])
+        self.assertEqual(code, 0)
+        self.assertIn("GRANT SELECT ON TABLE public.lessons TO kezekshi_fix;", buf.getvalue())
 
     def test_bad_name(self):
         gen = _load_gen()
@@ -404,6 +495,30 @@ class ExecuteFixDbTest(unittest.TestCase):
         self.assertTrue(back.ok, back.reason)
         self.assertEqual(back.rows, 4)
         self.assertEqual(self.rows(), before)
+
+    def test_numeric_precision_update_and_delete_rollback(self):
+        self.conn.execute("CREATE TABLE n (id int PRIMARY KEY, v numeric,"
+                          " g numeric GENERATED ALWAYS AS (v * 2) STORED)")
+        self.conn.execute("INSERT INTO n (id, v) VALUES (1, 12345678901234567.891), (2, 12345678901234567.891)")
+        snap = lambda: self.conn.execute("SELECT id, v::text, g::text FROM n ORDER BY id").fetchall()  # noqa: E731
+        before = snap()
+        upd = Stmt("update", "n", "UPDATE n SET v = 1 WHERE id = 1", "id = 1")
+        dele = Stmt("delete", "n", "DELETE FROM n WHERE id = 2", "id = 2")
+        res = execute_fix(self.conn, "fn", [upd, dele], {}, 2, lambda: [])
+        self.assertTrue(res.ok, res.reason)
+        self.assertEqual(snap(), [(1, "1", "2")])
+        back = rollback_fix(self.conn, "fn", datetime.now(timezone.utc))
+        self.assertTrue(back.ok, back.reason)
+        self.assertEqual(snap(), before)
+        self.assertEqual(before[0][1], "12345678901234567.891")
+
+    def test_second_rollback_refused(self):
+        res = execute_fix(self.conn, "f1", [Stmt("update", "t", "UPDATE t SET a = 99 WHERE id = 1", "id = 1")], {}, 1,
+                          lambda: [])
+        self.assertTrue(res.ok, res.reason)
+        self.assertTrue(rollback_fix(self.conn, "f1", datetime.now(timezone.utc)).ok)
+        again = rollback_fix(self.conn, "f1", datetime.now(timezone.utc))
+        self.assertEqual((again.ok, again.reason), (False, "правку уже откатывали"))
 
     def test_rollback_refuses_after_foreign_change(self):
         res = execute_fix(self.conn, "f1", [Stmt("update", "t", "UPDATE t SET a = 99 WHERE id = 1", "id = 1")], {}, 1,

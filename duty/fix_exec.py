@@ -10,9 +10,11 @@
     INSERT INTO kezekshi_fix_backup …            — копии
     сумма строк ≠ expected → ROLLBACK, иначе COMMIT, потом verify()
 
-Строки снимаются как `to_jsonb(<таблица>.*)`, а восстанавливаются через
-`jsonb_populate_record(NULL::<таблица>, …)`: типы проходят туда и обратно
-без потерь, а Python не трогает значения.
+Строки снимаются как текст `to_jsonb(<таблица>.*)::text` и пишутся в копию как
+`%s::jsonb`; при откате значения берутся подзапросом из копии прямо на сервере и
+восстанавливаются `jsonb_populate_record(NULL::<таблица>, …)`. Python разбирает
+текст только для решений (ключ, изменённые столбцы), с Decimal вместо float, —
+numeric и прочие типы проходят туда и обратно без потерь.
 
 Соединение должно быть в режиме autocommit: `BEGIN`/`COMMIT`/`ROLLBACK`
 модуль пишет сам (как `db.py`).
@@ -23,6 +25,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any, Callable
 
 import _paths  # noqa: F401
@@ -35,6 +38,7 @@ ROLLBACK_PREFIX = "rollback:"  # копии строк, снятые при от
 
 LOCK_BUSY = "уже идёт другая правка"
 FOREIGN_CHANGE = "строку уже меняли после правки, откат только с ноутбука"
+ALREADY_ROLLED_BACK = "правку уже откатывали"
 
 
 @dataclass
@@ -97,52 +101,69 @@ def _used(sql: str, params: dict) -> dict:
     return {k: v for k, v in params.items() if k in names}
 
 
+def _parse(text: Any) -> dict | None:
+    """Текст jsonb → dict только для решений в Python (ключи, какие столбцы поменялись).
+
+    Числа — Decimal: float потерял бы точность numeric. Сами значения в базу из Python
+    не возвращаются: копии пишутся и читаются как текст jsonb на стороне сервера.
+    """
+    if text is None:
+        return None
+    if not isinstance(text, str):  # драйвер уже разобрал jsonb (не должно быть: берём ::text)
+        text = json.dumps(text)
+    return json.loads(text, parse_float=Decimal)
+
+
+def _canon(value: Any) -> str:
+    """Сравнимое представление значения столбца; Decimal → строка с исходной точностью и масштабом."""
+    return json.dumps(value, default=str, sort_keys=True, ensure_ascii=False)
+
+
 def _key(row: dict, pk: list[str]) -> str:
-    return json.dumps([row.get(c) for c in pk], sort_keys=True, ensure_ascii=False)
+    return _canon([row.get(c) for c in pk])
 
 
-def _as_dict(value: Any) -> dict:
-    return json.loads(value) if isinstance(value, str) else value
-
-
+# pk собирается на сервере из текста строки: в Python значения ключа не проходят.
 _BACKUP_INSERT = (
     f"INSERT INTO {BACKUP_TABLE} (fix_id, table_name, op, pk, old_row, new_row)"
-    " VALUES (%s, %s, %s, %s, %s, %s)"
+    " VALUES (%s, %s, %s,"
+    " (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(%s::jsonb) e WHERE e.key = ANY(%s)),"
+    " %s::jsonb, %s::jsonb)"
 )
 
 
-def _run_stmt(cur: Any, conn: Any, fix_id: str, st: Stmt, params: dict, Jsonb: Any) -> int:
+def _run_stmt(cur: Any, conn: Any, fix_id: str, st: Stmt, params: dict) -> int:
     """Один оператор с копиями строк; возвращает число изменённых строк."""
     if st.kind not in ("insert", "update", "delete"):
         raise _Refuse(f"разрешены только INSERT, UPDATE, DELETE, а не {st.kind}")
+    if st.problems:
+        raise _Refuse(f"оператор {st.kind.upper()} {st.table} не прошёл разбор: {'; '.join(st.problems)}")
     pk = primary_key(conn, st.table)
     if not pk:
         raise _Refuse(f"у таблицы {st.table} нет первичного ключа: копию строк не снять")
     q = quote_table(st.table)
-    old: dict[str, dict] = {}
+    old: dict[str, str] = {}  # ключ → текст jsonb старой строки
     if st.kind in ("update", "delete"):
         if not st.where_sql:
             raise _Refuse(f"{st.kind.upper()} без WHERE")
-        sel = f"SELECT to_jsonb({q}.*) FROM {q} WHERE {st.where_sql} FOR UPDATE"
+        sel = f"SELECT to_jsonb({q}.*)::text FROM {q} WHERE {st.where_sql} FOR UPDATE"
         cur.execute(sel, _used(sel, params))
-        for (row,) in cur.fetchall():
-            row = _as_dict(row)
-            old[_key(row, pk)] = row
-    sql = st.sql.rstrip().rstrip(";").rstrip() + f" RETURNING to_jsonb({q}.*)"
+        for (text,) in cur.fetchall():
+            old[_key(_parse(text), pk)] = text
+    sql = st.sql.rstrip().rstrip(";").rstrip() + f" RETURNING to_jsonb({q}.*)::text"
     cur.execute(sql, _used(sql, params))
-    new_rows = [_as_dict(r[0]) for r in cur.fetchall()]
-    for row in new_rows:
-        key = {c: row.get(c) for c in pk}
+    new_rows = [r[0] for r in cur.fetchall()]
+    for text in new_rows:
         if st.kind == "update":
-            before = old.get(_key(row, pk))
+            before = old.get(_key(_parse(text), pk))
             if before is None:
                 raise _Refuse(f"оператор UPDATE {st.table} меняет первичный ключ или задел строку, "
                               "которой не было в копии: правка не выполнена")
-            values = (fix_id, st.table, "update", Jsonb(key), Jsonb(before), Jsonb(row))
+            values = (fix_id, st.table, "update", text, pk, before, text)
         elif st.kind == "delete":
-            values = (fix_id, st.table, "delete", Jsonb(key), Jsonb(row), None)
+            values = (fix_id, st.table, "delete", text, pk, text, None)
         else:
-            values = (fix_id, st.table, "insert", Jsonb(key), None, Jsonb(row))
+            values = (fix_id, st.table, "insert", text, pk, None, text)
         cur.execute(_BACKUP_INSERT, values)
     return len(new_rows)
 
@@ -164,7 +185,6 @@ def execute_fix(conn: Any, fix_id: str, stmts: list[Stmt], params: dict, expecte
     `mismatch_reason` — своя причина вместо «изменилось бы N строк вместо M» (её даёт откат).
     """
     import psycopg
-    from psycopg.types.json import Jsonb
 
     conn.autocommit = True  # транзакцию открываем сами
     cur = conn.cursor()
@@ -177,7 +197,7 @@ def execute_fix(conn: Any, fix_id: str, stmts: list[Stmt], params: dict, expecte
         if not cur.fetchone()[0]:
             raise _Refuse(LOCK_BUSY)
         for st in stmts:
-            total += _run_stmt(cur, conn, fix_id, st, params, Jsonb)
+            total += _run_stmt(cur, conn, fix_id, st, params)
         if total != expected:
             raise _Refuse(mismatch_reason or f"изменилось бы {total} строк вместо {expected}")
         cur.execute("COMMIT")
@@ -206,66 +226,71 @@ def execute_fix(conn: Any, fix_id: str, stmts: list[Stmt], params: dict, expecte
 # --- откат -------------------------------------------------------------------
 
 _BACKUPS_SQL = (
-    f"SELECT id, table_name, op, pk, old_row, new_row FROM {BACKUP_TABLE}"
+    f"SELECT id, table_name, op, pk::text, old_row::text, new_row::text FROM {BACKUP_TABLE}"
     " WHERE fix_id = %s ORDER BY id DESC"
 )
 _FIX_INFO_SQL = f"SELECT min(created_at), count(*) FROM {BACKUP_TABLE} WHERE fix_id = %s"
 
 
+def _saved(column: str, pname: str) -> str:
+    """Подзапрос к копии на сервере: значения не проходят через Python."""
+    return f"(SELECT {column} FROM {BACKUP_TABLE} WHERE id = %({pname})s)"
+
+
 def _pk_match(q: str, pk: list[str], pname: str) -> str:
-    return " AND ".join(
-        f"{quote_ident(c)} = (jsonb_populate_record(NULL::{q}, %({pname})s)).{quote_ident(c)}" for c in pk)
+    rec = f"jsonb_populate_record(NULL::{q}, {_saved('pk', pname)})"
+    return " AND ".join(f"{quote_ident(c)} = ({rec}).{quote_ident(c)}" for c in pk)
 
 
 def inverse(conn: Any, fix_id: str) -> list[tuple[Stmt, dict]]:
     """Обратные операторы по резервным копиям, в обратном порядке.
 
-    Это код, а не шаблон сценария: такие пары возвращает только эта функция.
+    Это код, а не шаблон сценария: такие пары возвращает только эта функция; единственный
+    параметр каждого оператора — `b_<id>`, номер строки копии (значения берутся из копии на сервере).
     Каждый оператор задевает не больше одной строки и только если она не менялась после правки:
-    - UPDATE назад — только изменённые столбцы, `WHERE <pk> AND <эти столбцы> = <новые значения>`;
+    - UPDATE назад — только изменённые столбцы (без генерируемых),
+      `WHERE <pk> AND <эти столбцы> = <новые значения>`;
     - DELETE вставленной строки — `WHERE <pk> AND вся строка = вставленной`;
     - INSERT удалённой — из копии (без генерируемых столбцов; при занятом ключе — ошибка, откат).
     Строки, в которых правка ничего не поменяла, пропускаются.
     """
-    from psycopg.types.json import Jsonb
-
     cur = conn.cursor()
     cur.execute(_BACKUPS_SQL, (fix_id,))
+    rows = cur.fetchall()
     result: list[tuple[Stmt, dict]] = []
     generated: dict[str, set[str]] = {}
-    for id_, table, op, pk, old_row, new_row in cur.fetchall():
-        pk, old_row, new_row = _as_dict(pk), _as_dict(old_row), _as_dict(new_row)
+    for id_, table, op, pk, old_row, new_row in rows:
+        pk, old_row, new_row = _parse(pk), _parse(old_row), _parse(new_row)
+        if table not in generated:
+            generated[table] = _generated(conn, table)
+        gen = generated[table]
         q = quote_table(table)
-        p_pk, p_old, p_new = f"pk_{id_}", f"old_{id_}", f"new_{id_}"
+        b = f"b_{id_}"
         cols = list(pk)
         if op == "update":
-            changed = [c for c in old_row if old_row.get(c) != new_row.get(c)]
+            changed = [c for c in old_row if c not in gen and _canon(old_row.get(c)) != _canon(new_row.get(c))]
             if not changed:
                 continue
-            sets = ", ".join(
-                f"{quote_ident(c)} = (jsonb_populate_record(NULL::{q}, %({p_old})s)).{quote_ident(c)}" for c in changed)
+            rec = f"jsonb_populate_record(NULL::{q}, {_saved('old_row', b)})"
+            sets = ", ".join(f"{quote_ident(c)} = ({rec}).{quote_ident(c)}" for c in changed)
             same = " AND ".join(
-                f"(to_jsonb({q}.*) -> {quote_literal(c)}) = (%({p_new})s::jsonb -> {quote_literal(c)})" for c in changed)
-            where = f"{_pk_match(q, cols, p_pk)} AND {same}"
+                f"(to_jsonb({q}.*) -> {quote_literal(c)}) = ({_saved('new_row', b)} -> {quote_literal(c)})"
+                for c in changed)
+            where = f"{_pk_match(q, cols, b)} AND {same}"
             st = Stmt("update", table, f"UPDATE {q} SET {sets} WHERE {where}", where)
-            params = {p_old: Jsonb(old_row), p_pk: Jsonb(pk), p_new: Jsonb(new_row)}
         elif op == "insert":
-            where = f"{_pk_match(q, cols, p_pk)} AND to_jsonb({q}.*) = %({p_new})s::jsonb"
+            where = f"{_pk_match(q, cols, b)} AND to_jsonb({q}.*) = {_saved('new_row', b)}"
             st = Stmt("delete", table, f"DELETE FROM {q} WHERE {where}", where)
-            params = {p_pk: Jsonb(pk), p_new: Jsonb(new_row)}
         elif op == "delete":
-            if table not in generated:
-                generated[table] = _generated(conn, table)
-            ins_cols = [c for c in old_row if c not in generated[table]]
+            ins_cols = [c for c in old_row if c not in gen]
             names = ", ".join(quote_ident(c) for c in ins_cols)
             picks = ", ".join(f"r.{quote_ident(c)}" for c in ins_cols)
             st = Stmt("insert", table,
                       f"INSERT INTO {q} ({names}) OVERRIDING SYSTEM VALUE"
-                      f" SELECT {picks} FROM jsonb_populate_record(NULL::{q}, %({p_old})s) r", None)
-            params = {p_old: Jsonb(old_row)}
+                      f" SELECT {picks} FROM jsonb_populate_record(NULL::{q}, {_saved('old_row', b)}) r", None)
         else:
             raise ValueError(f"неизвестная операция в копии: {op!r}")
-        result.append((st, params))
+        result.append((st, {b: id_}))
     return result
 
 
@@ -278,11 +303,12 @@ def _fix_info(conn: Any, fix_id: str) -> tuple[datetime | None, int]:
 
 def rollback_fix(conn: Any, fix_id: str, now: datetime) -> ExecResult:
     """Откатить правку по резервным копиям (не позже 24 ч после неё)."""
+    conn.autocommit = True  # запросы к копиям не должны открыть транзакцию драйвера
     created, count = _fix_info(conn, fix_id)
     if not count:
         return ExecResult(False, 0, "нет резервных копий этой правки: откатывать нечего", [])
     if _fix_info(conn, ROLLBACK_PREFIX + fix_id)[1]:
-        return ExecResult(False, 0, "правку уже откатывали", [])
+        return ExecResult(False, 0, ALREADY_ROLLED_BACK, [])
     if now - created > ROLLBACK_WINDOW:
         return ExecResult(False, 0, "правке больше 24 ч: откат только с ноутбука", [])
     pairs = inverse(conn, fix_id)
@@ -290,5 +316,9 @@ def rollback_fix(conn: Any, fix_id: str, now: datetime) -> ExecResult:
     params: dict = {}
     for _, p in pairs:
         params.update(p)
-    return execute_fix(conn, ROLLBACK_PREFIX + fix_id, stmts, params, len(pairs), lambda: [],
-                       mismatch_reason=FOREIGN_CHANGE)
+    result = execute_fix(conn, ROLLBACK_PREFIX + fix_id, stmts, params, len(pairs), lambda: [],
+                         mismatch_reason=FOREIGN_CHANGE)
+    if not result.ok and result.reason == FOREIGN_CHANGE and _fix_info(conn, ROLLBACK_PREFIX + fix_id)[1]:
+        # два отката наперегонки: первый успел, второй увидел уже восстановленные строки
+        return ExecResult(False, 0, ALREADY_ROLLED_BACK, [])
+    return result

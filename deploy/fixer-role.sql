@@ -15,6 +15,8 @@ CREATE ROLE kezekshi_fix LOGIN CONNECTION LIMIT 2
 ALTER ROLE kezekshi_fix SET statement_timeout = '10s';
 ALTER ROLE kezekshi_fix SET lock_timeout = '2s';
 ALTER ROLE kezekshi_fix SET idle_in_transaction_session_timeout = '30s';
+-- Имена в шаблонах и в коде правок без схемы: ищем только в public, чужая схема не подставится.
+ALTER ROLE kezekshi_fix SET search_path = public;
 
 -- Резервные копии строк: старая и новая строка как jsonb (to_jsonb), хранятся 30 дней
 -- (уборку делает fixer.py раз в сутки). Откат правки — 24 ч.
@@ -38,3 +40,14 @@ GRANT SELECT, INSERT, DELETE ON public.kezekshi_fix_backup TO kezekshi_fix;
 GRANT USAGE ON SEQUENCE public.kezekshi_fix_backup_id_seq TO kezekshi_fix;
 
 -- Права на таблицы правок — вывод deploy/gen_fixer_grants.py (шаг 3).
+--
+-- Заметки администратору:
+-- * PostgreSQL 14 и старше: по умолчанию у PUBLIC есть CREATE на схеме public, тогда роль
+--   сможет создавать объекты (и подменить функцию/оператор). Проверить:
+--       SELECT has_schema_privilege('kezekshi_fix', 'public', 'CREATE');
+--   если true —  REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+--   (с PG 15 так уже по умолчанию).
+-- * Подзапросы в WHERE шаблона и проверочный запрос сценария (verify) читают и другие таблицы.
+--   Им нужен SELECT: перечислить их в файле и передать генератору —
+--       python3 deploy/gen_fixer_grants.py --read-tables read-tables.txt
+--   Без этого правка упадёт с ошибкой прав (insufficient_privilege) и откатится целиком.
