@@ -74,6 +74,8 @@ NO_PLATFORM_USER = "у дежурного нет платформенного id
 NOT_REVIEWED = "правка не проходила ревью процесса правок или изменилась после него"
 ALREADY_DONE = "эту правку уже выполняли"
 ALREADY_EVICTED = "этот сброс кеша уже выполняли"
+FLUSH_ALERT_AFTER = 5  # подряд неудачных повторов outbox до сигнала владельцу
+FLUSH_ALERT = "процесс правок не может отправить результат в Support, приём правок остановлен"
 _FIX_ID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _SCENARIO_ID = re.compile(r"[a-z0-9-]+")
 
@@ -336,6 +338,8 @@ class Fixer:
         self.support = support
         self.now = now
         self.queries_root = Path(queries_root)
+        self._flush_failures = 0
+        self._flush_alerted = False  # сигнал один раз, до первого успешного повтора
 
     # --- вход ---
 
@@ -391,7 +395,24 @@ class Fixer:
         self.state.outbox_put(kind, fix_id, body, self.now())
 
     def flush_outbox(self) -> int:
-        """Отправить неотправленное по порядку; первая неудача останавливает до следующего раза."""
+        """Отправить неотправленное по порядку; первая неудача останавливает до следующего раза.
+
+        После FLUSH_ALERT_AFTER неудач подряд — один сигнал владельцу; успешный повтор сбрасывает счёт.
+        """
+        sent = self._flush()
+        if self.state.outbox():
+            self._flush_failures += 1
+            if self._flush_failures >= FLUSH_ALERT_AFTER and not self._flush_alerted:
+                self._flush_alerted = True
+                try:
+                    self.support.notify("owner", FLUSH_ALERT)
+                except Exception as e:  # noqa: BLE001 — Support недоступен: сигнал тоже не дойдёт
+                    log.error("сигнал владельцу об outbox не ушёл: %s", type(e).__name__)
+        else:
+            self._flush_failures, self._flush_alerted = 0, False
+        return sent
+
+    def _flush(self) -> int:
         sent = 0
         for path in self.state.outbox():
             try:

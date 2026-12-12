@@ -423,6 +423,26 @@ class OutboxTest(unittest.TestCase):
         self.assertEqual(self.env.fixer.state.outbox(), [])
         self.assertTrue(self.env.support.reviews[-1]["ok"])
 
+    def test_owner_alert_after_five_failed_flushes_once(self):
+        from support import SupportError
+        sup = self.env.support
+        sup.error = SupportError("HTTP 400", 400)
+        self.env.fixer.handle(job())
+        alerts = lambda: [t for to, t in sup.notes if to == "owner" and t == fx.FLUSH_ALERT]  # noqa: E731
+        for _ in range(4):
+            self.env.fixer.flush_outbox()
+        self.assertEqual(alerts(), [])
+        for _ in range(3):
+            self.env.fixer.flush_outbox()
+        self.assertEqual(len(alerts()), 1)  # один раз, не на каждой неудаче
+        sup.error = None
+        self.env.fixer.flush_outbox()  # успех сбрасывает счёт
+        sup.error = ConnectionError("нет сети")
+        self.env.fixer.handle(job())
+        for _ in range(5):
+            self.env.fixer.flush_outbox()
+        self.assertEqual(len(alerts()), 2)
+
     def test_409_counts_as_delivered(self):
         from support import SupportError
         self.env.support.error = SupportError("HTTP 409", 409)
