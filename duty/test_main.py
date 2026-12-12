@@ -199,6 +199,17 @@ class MainTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(a["chat"])
         self.assertEqual(a["flags"], ["executor_timeout"])
         self.assertEqual(a["taskId"], "t1")
+        self.assertNotEqual(a["path"], "skip")
+        self.assertEqual(a["path"], "agent")
+
+    async def test_handle_timeout_followup_keeps_case_ref(self):
+        async def hang(task, deps, photos=None):
+            await asyncio.sleep(30)
+        self.fake_handle = hang
+        s = Server([dict(TASK_JSON, kind="followup", parentTaskId="t0", caseRef="17")])
+        await self.run_until(s, lambda: s.answers, handle_timeout=0.05)
+        self.assertEqual(s.answers[0]["caseRef"], "17")
+        self.assertEqual(s.answers[0]["path"], "agent")
 
     async def test_feedback_bad_item_does_not_block_cursor_or_others(self):
         record(self.journal, mk_answer("t1"), mk_task("t1"), datetime(2026, 12, 12, tzinfo=timezone.utc), 1.0, [], {})

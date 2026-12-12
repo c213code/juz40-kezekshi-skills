@@ -268,10 +268,13 @@ async def _download_photos(support: SupportClient, task: Task, cases_dir: Path) 
     return paths, tmp
 
 
-def _timeout_answer(task: Task) -> Answer:
-    return Answer(task_id=task.id, case_ref="", chat=None,
+def _timeout_answer(task: Task, index: dict[str, str] | None = None) -> Answer:
+    # path="agent", а не "skip": Support превращает skip в SKIPPED без карточки,
+    # и дежурный не увидел бы, что обращение осталось без разбора.
+    case_ref = task.case_ref or (index or {}).get(task.parent_task_id or "", "") or ""
+    return Answer(task_id=task.id, case_ref=str(case_ref), chat=None,
                   duty="Агент не уложился во время обработки, разбери сам", reason="", risk=None,
-                  flags=["executor_timeout"], path="skip", scenario_id=None, outcome=None, fix=None,
+                  flags=["executor_timeout"], path="agent", scenario_id=None, outcome=None, fix=None,
                   cost_usd=0.0, session_id=None)
 
 
@@ -284,7 +287,7 @@ async def _process(deps: Deps, support: SupportClient, index: dict[str, str], ta
             answer = await asyncio.wait_for(handle(task, deps, photos), timeout=handle_timeout)
         except asyncio.TimeoutError:
             log.error("задание %s: обработка дольше %.0f с", task.id, handle_timeout)
-            answer = _timeout_answer(task)
+            answer = _timeout_answer(task, index)
     finally:
         if tmp is not None:
             shutil.rmtree(tmp, ignore_errors=True)
