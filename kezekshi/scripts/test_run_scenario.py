@@ -35,6 +35,10 @@ S_FIX = make([
             Fix("UPDATE x", {"student_id": "student.id"}, ["x"], "pre", "rows(groups)", "ver")),
     Outcome("otherwise", None, "", None, "agent", None),
 ])
+S_EVICT = make([
+    Outcome("rows(student) == 1", "ок", "сбрось кеш", "data", None, None, "userProfileCache::{student.id}"),
+    Outcome("otherwise", None, "", None, "agent", None),
+])
 STUDENT_AND_GROUPS = {"student-by-contact": [U1], "groups-student-memberships": [{"name": "G1"}]}
 
 
@@ -163,6 +167,22 @@ class RunTests(unittest.TestCase):
                   Outcome("otherwise", None, "", None, "agent", None)])
         r = run(s, "a@example.com", fake(STUDENT_AND_GROUPS))
         self.assertEqual((r.outcome, r.fallback, r.answer), (1, "agent", None))
+
+    def test_evict_key_filled(self):
+        r = run(S_EVICT, "a@example.com", fake(STUDENT_AND_GROUPS))
+        self.assertEqual(r.evict_key, "userProfileCache::u1")
+        self.assertIsNone(r.fallback)
+        self.assertIsNone(r.fix_params)
+
+    def test_evict_key_empty_value_goes_to_agent(self):
+        data = {"student-by-contact": [{"id": ""}], "groups-student-memberships": []}
+        r = run(S_EVICT, "a@example.com", fake(data))
+        self.assertEqual(r.fallback, "agent")
+        self.assertIsNone(r.evict_key)
+
+    def test_no_evict_key_by_default(self):
+        r = run(S_FIX, "a@example.com", fake(STUDENT_AND_GROUPS))
+        self.assertIsNone(r.evict_key)
 
     def test_fix_params(self):
         r = run(S_FIX, "a@example.com", fake(STUDENT_AND_GROUPS))

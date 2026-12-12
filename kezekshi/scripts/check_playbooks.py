@@ -79,6 +79,8 @@ _EVICT_INLINE_KEY = re.compile(r"`([A-Za-z<][^`\s]*::[^`\s]*)`")
 _SEGMENT = r"(?:[\w-]+|<[^<>*$]+>)"
 _EVICT_OK = re.compile(rf"(?:\w+|<[^<>]+>)::(?:\*_)?{_SEGMENT}(?:_{_SEGMENT})*_?")
 _PLACEHOLDER = re.compile(r"<[^<>]+>")
+# кеши, которые кнопкой не сбрасываются: сессии и несданные черновики (pitfalls.md, «Кеш»)
+EVICT_FORBIDDEN_CACHES = {"jwtDeviceCache", "userSessionCache", "studentQuizAnswersCache"}
 _INDEX_ROW = re.compile(r"^\| (\d+-\d+) \|")
 
 
@@ -704,6 +706,23 @@ def _fix_problems(fix, query_ids: set, write_tables: set, aliases: set, inputs: 
     return problems
 
 
+def _evict_template_problems(template: str, aliases: set, inputs: set) -> list:
+    """Шаблон `evict: <кеш>::<ключ с подстановками>`: подстановки заменяем на `<x>` и сверяем с `_EVICT_OK`."""
+    problems = list(_fill_problems(template, aliases, inputs))
+    shape = _FILL_BRACES.sub("<x>", template)
+    cache, sep, key = shape.partition("::")
+    if not sep or not _EVICT_OK.fullmatch(shape):
+        problems.append(f"evict {template!r}: нужен вид <кеш>::<ключ с подстановками>, без пустого ключа и без * кроме ведущего *_")
+        return problems
+    if cache in EVICT_FORBIDDEN_CACHES:
+        problems.append(f"evict: кеш {cache} кнопкой сбрасывать нельзя (сессии и черновики)")
+    if not template.endswith("}"):
+        problems.append("evict: ключ должен заканчиваться подстановкой {alias.поле}, а не пустым хвостом или *")
+    elif not key.endswith("<x>"):
+        problems.append("evict: ключ должен заканчиваться подстановкой {alias.поле}")
+    return problems
+
+
 def check_scenario(s: Scenario, query_ids: set, write_tables: set, query_params: dict | None = None) -> list:
     """Смысловые правила сценария v3; формат уже проверил `scenario.load`."""
     name = f"scenarios/{s.area}/{s.id}.yaml"
@@ -750,6 +769,11 @@ def check_scenario(s: Scenario, query_ids: set, write_tables: set, query_params:
             if o.risk != "data":
                 add("fix требует risk: data", where)
             for issue in _fix_problems(o.fix, query_ids, write_tables, aliases, inputs, query_params):
+                add(issue, where)
+        if o.evict is not None:
+            if o.risk != "data":
+                add("evict требует risk: data", where)
+            for issue in _evict_template_problems(o.evict, aliases, inputs):
                 add(issue, where)
         for field, text in (("answer", o.answer), ("duty", o.duty)):
             if not text:

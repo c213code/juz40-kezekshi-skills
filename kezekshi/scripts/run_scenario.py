@@ -43,6 +43,7 @@ class Result:
     fix_params: dict | None
     results: dict[str, list[dict]] = field(default_factory=dict)
     reason: str = ""
+    evict_key: str | None = None  # ключ кеша для сброса кнопкой (исход с `evict`)
 
 
 def _lookup(alias: str, name: str, results: dict[str, list[dict]], inputs: dict[str, str]):
@@ -186,7 +187,9 @@ def run(s: Scenario, text: str, execute: Executor) -> Result:
             if o.fix:
                 fix_params = _resolve_params(o.fix.params, results, inputs, executor_ok=True)
                 fix_params["expected_rows"] = evaluate_count(o.fix.expected_rows, results)
-            return Result(s.id, i, answer, duty, o.risk, None, fix_params, results, "")
+            # пустая подстановка в ключе -> FillError -> дежурному (как у answer): пустой ключ нельзя отдавать кнопке
+            evict_key = fill(o.evict, results, inputs) if o.evict is not None else None
+            return Result(s.id, i, answer, duty, o.risk, None, fix_params, results, "", evict_key)
         return agent("ни одно условие не подошло", results)
     except (ConditionError, FillError) as e:
         return agent(str(e), results)

@@ -55,6 +55,52 @@ def joined(s, tables=None):
     return "\n".join(check_scenario(s, QUERIES, tables or set()))
 
 
+def evict_outcome(key, risk="data"):
+    return Outcome("rows(groups) == 0", "Кеш тазаланды.", "", risk, None, None, key)
+
+
+class CheckEvictTests(unittest.TestCase):
+    def test_good_evict_clean(self):
+        for key in ("userProfileCache::{student.id}",
+                    "studentLessonAndProgressCache::*_{student.id}",
+                    "studentDailyGoalCacheV4::{student.id}"):
+            s = with_outcomes(evict_outcome(key), LAST)
+            self.assertEqual(joined(s), "", key)
+
+    def test_evict_needs_risk_data(self):
+        for risk in (None, "money"):
+            s = with_outcomes(evict_outcome("userProfileCache::{student.id}", risk), LAST)
+            self.assertIn("evict требует risk: data", joined(s))
+
+    def test_evict_without_key_rejected(self):
+        for key in ("studentLessonAndProgressCache::", "studentLessonAndProgressCache::*", "userProfileCache::*_"):
+            s = with_outcomes(evict_outcome(key), LAST)
+            self.assertIn("evict", joined(s), key)
+
+    def test_evict_forbidden_cache(self):
+        for cache in ("userSessionCache", "jwtDeviceCache", "studentQuizAnswersCache"):
+            s = with_outcomes(evict_outcome(f"{cache}::{{student.id}}"), LAST)
+            self.assertIn("нельзя", joined(s), cache)
+
+    def test_evict_must_end_with_substitution(self):
+        s = with_outcomes(evict_outcome("userProfileCache::{student.id}_x"), LAST)
+        self.assertIn("заканчиваться подстановкой", joined(s))
+
+    def test_evict_without_cache_separator(self):
+        s = with_outcomes(evict_outcome("{student.id}"), LAST)
+        self.assertIn("evict", joined(s))
+
+    def test_evict_unknown_alias_and_input(self):
+        s = with_outcomes(evict_outcome("userProfileCache::{nope.id}"), LAST)
+        self.assertIn("нет шага с as: nope", joined(s))
+        s = with_outcomes(evict_outcome("userProfileCache::{input.nope}"), LAST)
+        self.assertIn("input.nope", joined(s))
+
+    def test_evict_wildcard_in_the_middle(self):
+        s = with_outcomes(evict_outcome("studentLessonAndProgressCache::{student.id}_*_{groups.id}"), LAST)
+        self.assertIn("evict", joined(s))
+
+
 class CheckScenarioTests(unittest.TestCase):
     def test_same_query_twice_rejected(self):
         steps = GOOD.steps + [Step("groups-student-memberships", "groups2", {"student_id": "student.id"})]

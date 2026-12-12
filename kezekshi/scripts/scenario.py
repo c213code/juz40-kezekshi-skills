@@ -51,6 +51,7 @@ class Outcome:
     risk: str | None
     fallback: str | None
     fix: Fix | None
+    evict: str | None = None  # сброс кеша кнопкой: "<кеш>::<ключ с подстановками>"
 
 
 @dataclass
@@ -162,7 +163,7 @@ def _outcomes(c: _Ctx, raw) -> list[Outcome]:
     for i, item in enumerate(raw):
         where = f"outcomes[{i}]"
         item = _mapping(c, where, item, {"when"},
-                        {"answer", "duty", "risk", "fallback", "fix"})
+                        {"answer", "duty", "risk", "fallback", "fix", "evict"})
         fallback = item.get("fallback")
         if fallback is not None and fallback not in FALLBACKS:
             c.fail(f"{where}.fallback", f"допустимо: {sorted(FALLBACKS)}")
@@ -173,6 +174,7 @@ def _outcomes(c: _Ctx, raw) -> list[Outcome]:
             risk=_str(c, f"{where}.risk", item["risk"]) if "risk" in item else None,
             fallback=fallback,
             fix=_fix(c, f"{where}.fix", item["fix"]) if "fix" in item else None,
+            evict=_str(c, f"{where}.evict", item["evict"]) if "evict" in item else None,
         ))
     return result
 
