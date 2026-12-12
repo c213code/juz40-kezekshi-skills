@@ -36,12 +36,17 @@ def load_query(root: Path, query_id: str) -> str:
         raise QueryError(f"Нет файла запроса {query_id}.sql") from None
 
 
+def param_matches(sql: str) -> list[re.Match]:
+    """`:name` вне строк и комментариев; позиции относятся к исходному `sql`; `::тип` не параметр."""
+    masked = _sql_clean(sql, keep_length=True)  # позиции те же, строки и комментарии — пробелы
+    return list(_PARAM.finditer(masked))
+
+
 def to_driver_sql(sql: str, params: dict[str, str]) -> str:
     """`:name` вне строк и комментариев → `%(name)s`; `::тип` не трогает; `%` → `%%`."""
-    masked = _sql_clean(sql, keep_length=True)  # позиции те же, строки и комментарии — пробелы
     out: list[str] = []
     pos = 0
-    for m in _PARAM.finditer(masked):
+    for m in param_matches(sql):
         name = m.group(1)
         if name not in params:
             raise QueryError(f"Нет значения параметра :{name}")
