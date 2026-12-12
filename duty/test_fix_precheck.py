@@ -94,6 +94,13 @@ class PrecheckTest(unittest.TestCase):
         self.assertFalse(r.ok)
         self.assertTrue(r.reason.startswith("предпроверка не выполнилась: "))
 
+    def test_malformed_saved(self):
+        saved = _saved()
+        del saved["expected_rows"]
+        r = precheck(self.s, OUTCOME, saved, FakeExec(total=3))
+        self.assertFalse(r.ok)
+        self.assertTrue(r.reason.startswith("предпроверка не выполнилась: "))
+
     def test_saved_not_mutated(self):
         saved = _saved()
         precheck(self.s, OUTCOME, saved, FakeExec(total=9))

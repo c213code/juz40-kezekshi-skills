@@ -1,6 +1,7 @@
 """Предпроверка правки: заново выполняет `fix.precheck` на реплике и сверяет число строк.
 
 Выполняется дважды: при ревью (до показа кнопки) и сразу после нажатия «Выполнить».
+Обновляются только алиасы шагов с запросом `fix.precheck`; остальные результаты берутся из файла правки.
 Если данные ученика изменились между этими моментами, правка не выполняется.
 """
 from __future__ import annotations
@@ -43,9 +44,9 @@ def precheck(s: Scenario, outcome: int, saved: dict, execute: Executor,
             if step.query == fix.precheck:
                 results[step.alias] = rows
         now = evaluate_count(fix.expected_rows, results)
+        was = saved["expected_rows"]
     except Exception as e:  # любой сбой — отказ, а не падение процесса правок
         return _failed(str(e) or type(e).__name__)
-    was = saved["expected_rows"]
     if now != was:
         return Precheck(now, False, f"данные изменились: было {was}, сейчас {now}")
     if now == 0:
