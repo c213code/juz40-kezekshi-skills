@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from run_scenario import MISSING_CONTACT, FillError, fill, run
+from run_scenario import MISSING_CONTACT, FillError, fill, filled_values, run
 from scenario import Fix, InputSpec, Outcome, Scenario, Step
 
 U1 = {"id": "u1", "status": "ACTIVE"}
@@ -224,6 +224,15 @@ class FillTests(unittest.TestCase):
 
     def test_almaty_crosses_midnight(self):
         self.assertEqual(fill("{x.at|almaty}", {"x": [{"at": "2026-11-16T20:30:00"}]}, {}), "17.11 01:30")
+
+    def test_filled_values_with_filters(self):
+        r = {"a": [{"d": "2026-11-16T16:51:00", "n": 5}]}
+        self.assertEqual(filled_values("{a.d|date} және {a.n} және {input.c}", r, {"c": "x"}),
+                         ["16.11", "5", "x"])
+
+    def test_filled_values_errors_like_fill(self):
+        with self.assertRaises(FillError):
+            filled_values("{a.d}", {}, {})
 
     def test_bad_date(self):
         with self.assertRaises(FillError):
