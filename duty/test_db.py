@@ -44,6 +44,16 @@ class FakeConn:
         self.columns, self.rows = columns, rows
         self.log = []
         self.closed = False
+        self._autocommit = False
+
+    @property
+    def autocommit(self):
+        return self._autocommit
+
+    @autocommit.setter
+    def autocommit(self, value):
+        self._autocommit = value
+        self.log.append(("autocommit=%s" % value, None))
 
     def cursor(self):
         return FakeCursor(self)
@@ -100,11 +110,19 @@ class ExecutorTest(unittest.TestCase):
         conn = FakeConn(rows=[("a",)])
         rows = self._exec(conn)("q-one", {"sid": "5"})
         self.assertEqual(rows, [{"id": "a"}])
-        self.assertEqual(conn.log[0][0], "BEGIN READ ONLY")
-        self.assertEqual(conn.log[1][0], "SET LOCAL statement_timeout = 5000")
-        self.assertEqual(conn.log[2][1], {"sid": "5"})
+        log = [e for e in conn.log if not e[0].startswith("autocommit")]
+        self.assertEqual(log[0][0], "BEGIN READ ONLY")
+        self.assertEqual(log[1][0], "SET LOCAL statement_timeout = 5000")
+        self.assertEqual(log[2][1], {"sid": "5"})
         self.assertEqual(conn.log[-1][0], "ROLLBACK")
         self.assertTrue(conn.closed)
+
+    def test_autocommit_enabled_before_begin(self):
+        conn = FakeConn(rows=[("a",)])
+        self.assertFalse(conn.autocommit)
+        self._exec(conn)("q-one", {"sid": "5"})
+        self.assertEqual(conn.log[0][0], "autocommit=True")
+        self.assertEqual(conn.log[1][0], "BEGIN READ ONLY")
 
     def test_too_many_rows_raises(self):
         conn = FakeConn(rows=[(i,) for i in range(1001)])
@@ -173,9 +191,20 @@ class SelectProblemsTest(unittest.TestCase):
     def test_run_select_wraps_and_limits(self):
         conn = FakeConn(rows=[(1,)])
         out = run_select(lambda: conn, "select id from users;", limit=7)
-        self.assertEqual(out, [{"id": 1}])
+        self.assertEqual(out, ([{"id": 1}], False))
         wrapped = [s for s, _ in conn.log if s.lower().startswith("select * from (")][0]
-        self.assertTrue(wrapped.rstrip().endswith("limit 7"))
+        self.assertTrue(wrapped.rstrip().endswith("limit 8"))
+
+    def test_run_select_truncated(self):
+        conn = FakeConn(rows=[(i,) for i in range(4)])
+        rows, truncated = run_select(lambda: conn, "select id from users", limit=3)
+        self.assertEqual([r["id"] for r in rows], [0, 1, 2])
+        self.assertTrue(truncated)
+
+    def test_more_forbidden_funcs(self):
+        for f in ("pg_sleep_for('1s')", "pg_stat_file('x')", "pg_ls_logdir()",
+                  "pg_advisory_lock(1)", "pg_reload_conf()", "query_to_xml('select 1',true,true,'')"):
+            self.assertTrue(select_problems(f"select {f}"), f)
 
     def test_run_select_rejects(self):
         conn = FakeConn()

@@ -78,9 +78,12 @@ def normalize_row(row: dict) -> dict:
 
 
 def _fetch(connect: Callable[[], Any], sql: str, params: dict | None,
-           row_limit: int, timeout_ms: int) -> list[dict]:
+           row_limit: int, timeout_ms: int) -> tuple[list[dict], bool]:
+    """Возвращает (строки не больше row_limit, были ли строки сверх лимита)."""
     conn = connect()
     try:
+        # BEGIN READ ONLY открываем сами, поэтому драйвер не должен начинать свою транзакцию.
+        conn.autocommit = True
         cur = conn.cursor()
         cur.execute("BEGIN READ ONLY")
         try:
@@ -92,11 +95,12 @@ def _fetch(connect: Callable[[], Any], sql: str, params: dict | None,
             names = [d[0] for d in (cur.description or [])]
             rows = cur.fetchmany(row_limit + 1)
         finally:
-            cur.execute("ROLLBACK")
-        if len(rows) > row_limit:
-            # Обрезать нельзя: от этого меняется rows(x) в условиях сценария.
-            raise QueryError(f"Запрос вернул больше {row_limit} строк")
-        return [normalize_row(dict(zip(names, r))) for r in rows]
+            try:
+                cur.execute("ROLLBACK")
+            except Exception:  # не затирать исходную ошибку
+                pass
+        overflow = len(rows) > row_limit
+        return [normalize_row(dict(zip(names, r))) for r in rows[:row_limit]], overflow
     finally:
         conn.close()
 
@@ -106,7 +110,11 @@ def make_executor(connect: Callable[[], Any], root: Path,
     def execute(query_id: str, params: dict[str, str]) -> list[dict]:
         sql = load_query(root, query_id)
         driver_sql = to_driver_sql(sql, params)
-        return _fetch(connect, driver_sql, _used_params(sql, params), row_limit, timeout_ms)
+        rows, overflow = _fetch(connect, driver_sql, _used_params(sql, params), row_limit, timeout_ms)
+        if overflow:
+            # Обрезать нельзя: от этого меняется rows(x) в условиях сценария.
+            raise QueryError(f"Запрос вернул больше {row_limit} строк")
+        return rows
     return execute
 
 
@@ -115,12 +123,13 @@ def make_executor(connect: Callable[[], Any], root: Path,
 _FORBIDDEN_STMT = {"InsertStmt", "UpdateStmt", "DeleteStmt", "MergeStmt"}
 _FORBIDDEN_FUNCS = {
     "pg_sleep", "pg_terminate_backend", "pg_cancel_backend", "set_config",
-    "pg_read_file", "pg_read_binary_file", "pg_ls_dir",
+    "pg_read_file", "pg_read_binary_file", "pg_ls_dir", "pg_sleep_for", "pg_sleep_until",
+    "pg_stat_file", "query_to_xml", "cursor_to_xml", "pg_reload_conf", "pg_rotate_logfile",
 }
 
 
 def _forbidden_func(name: str) -> bool:
-    return name in _FORBIDDEN_FUNCS or name.startswith(("lo_", "dblink"))
+    return name in _FORBIDDEN_FUNCS or name.startswith(("lo_", "dblink", "pg_ls_", "pg_advisory_"))
 
 
 def _walk(node: Any, problems: list[str]) -> None:
@@ -162,10 +171,11 @@ def select_problems(sql: str) -> list[str]:
     return list(dict.fromkeys(problems))
 
 
-def run_select(connect: Callable[[], Any], sql: str, limit: int = 100) -> list[dict]:
+def run_select(connect: Callable[[], Any], sql: str, limit: int = 100) -> tuple[list[dict], bool]:
+    """Возвращает (строки, обрезано). Строк больше limit — отдаём первые limit и truncated=True."""
     problems = select_problems(sql)
     if problems:
         raise QueryError("; ".join(problems))
     body = sql.strip().rstrip(";").rstrip()
-    wrapped = f"select * from (\n{body}\n) q limit {int(limit)}"
+    wrapped = f"select * from (\n{body}\n) q limit {int(limit) + 1}"
     return _fetch(connect, wrapped, None, limit, 5000)
