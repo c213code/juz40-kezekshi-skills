@@ -165,8 +165,8 @@ def split_fix(sql: str) -> list[Stmt]:
     from pglast.parser import parse_sql_json
     from pglast.stream import RawStream
 
-    if re.search(r"\$\d", _sql_clean(sql, keep_length=True)):
-        raise FixSqlError("в шаблоне нельзя писать $n: параметры задаются как :name")
+    if re.search(r"\$(?:\d|\w*\$)", _sql_clean(sql, keep_length=True)):
+        raise FixSqlError("в шаблоне нельзя писать $n и $$…$$: параметры задаются как :name")
     numbered, names = _to_numbered(sql)
     try:
         tree = json.loads(parse_sql_json(numbered))

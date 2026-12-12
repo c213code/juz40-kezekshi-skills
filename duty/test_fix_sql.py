@@ -1,8 +1,13 @@
+import json
+import re
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import pglast  # noqa: E402
+from pglast.parser import parse_sql_json  # noqa: E402
 
 import _paths  # noqa: E402,F401
 from scenario import load_all  # noqa: E402
@@ -30,7 +35,7 @@ def typed_value(name: str) -> str:
 
 def problems_for(sql: str, tables: set[str], params: dict[str, str] | None = None) -> list[str]:
     stmts = split_fix(sql)
-    names = {n for s in stmts for n in __import__("re").findall(r"%\((\w+)\)s", s.sql)}
+    names = {n for s in stmts for n in re.findall(r"%\((\w+)\)s", s.sql)}
     values = {n: typed_value(n) for n in names}
     values.update(params or {})
     return stmt_problems(stmts, tables, values)
@@ -160,21 +165,14 @@ class LiveScenariosTest(unittest.TestCase):
                 checked += 1
                 stmts = split_fix(oc.fix.sql)
                 self.assertTrue(stmts, sc.id)
-                names = {n for s in stmts for n in __import__("re").findall(r"%\((\w+)\)s", s.sql)}
+                names = {n for s in stmts for n in re.findall(r"%\((\w+)\)s", s.sql)}
                 values = {n: typed_value(n) for n in names}
                 self.assertEqual(stmt_problems(stmts, set(oc.fix.tables), values), [], sc.id)
         self.assertGreaterEqual(checked, 8)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
-import json  # noqa: E402
-import re  # noqa: E402
-
-import pglast  # noqa: E402
-from pglast.parser import parse_sql_json  # noqa: E402
 
 
 def _tree(sql: str):
@@ -200,15 +198,6 @@ class RoundTripTest(unittest.TestCase):
     CYR = ("BEGIN;\n-- комментарий -- по-русски\n"
            "UPDATE users SET note = 'Ұлы жолдағы ошибка', updated_at = now() at time zone 'utc'\n"
            " WHERE id = :student_id AND name LIKE '%қазақ%'; -- хвост\nCOMMIT;")
-
-    def check(self, sql: str):
-        stmts = split_fix(sql)
-        orig = [s for s in pglast.parse_sql(re.sub(r"(?<![:\w]):([A-Za-z_]\w*)", "$1", sql))]
-        self.assertTrue(stmts)
-        for st in stmts:
-            self.assertNotIn("--", st.sql.replace("'--'", ""))
-            self.assertNotIn("$", st.sql)
-            pglast.parse_sql(_numbered(st.sql))  # перепарсится
 
     def test_cyrillic(self):
         stmts = split_fix(self.CYR)
@@ -261,3 +250,13 @@ class HardeningTest(unittest.TestCase):
     def test_operator_schema_and_current_of(self):
         self.assertTrue(any("оператор" in x for x in self.p("update t set a = 1 where id OPERATOR(x.=) 1")))
         self.assertTrue(self.p("update t set a = 1 where current of c"))
+
+    def test_dollar_quote(self):
+        with self.assertRaises(FixSqlError):
+            split_fix("update t set a = $$x$$ where id = 1")
+        with self.assertRaises(FixSqlError):
+            split_fix("update t set a = $q$x$q$ where id = 1")
+
+
+if __name__ == "__main__":
+    unittest.main()
