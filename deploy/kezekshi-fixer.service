@@ -1,0 +1,24 @@
+[Unit]
+Description=Кезекші: процесс правок (SQL-ревью, правка и откат кнопкой, сброс кеша)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=kezekshi-fix
+Group=kezekshi-fix
+# Своя копия репозитория навыков: SQL правки берётся только из сценариев этой копии.
+WorkingDirectory=/opt/kezekshi-fix/repo
+# Секреты (пароль роли kezekshi_fix, токен платформы, токен fixer в Support) процесс читает сам
+# из файла 0600 (владелец kezekshi-fix). EnvironmentFile не используем: пароли не в окружении.
+ExecStart=/opt/kezekshi/venv/bin/python duty/fixer.py --env /etc/kezekshi/fixer.env
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# Файлы правок только читает (группа kezekshi-fix, каталог 2750 владельца kezekshi).
+ReadOnlyPaths=/var/lib/kezekshi/fixes
+
+[Install]
+WantedBy=multi-user.target

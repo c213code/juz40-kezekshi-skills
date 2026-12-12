@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
@@ -20,6 +21,16 @@ class SupportError(Exception):
     def __init__(self, message: str, status: int | None = None):
         super().__init__(message)
         self.status = status
+
+
+@dataclass(frozen=True)
+class FixJob:
+    """Задание процесса правок из `/api/duty/fixes/claim`."""
+    id: str
+    job: Literal["review", "execute", "rollback"]
+    kind: Literal["sql", "evict"]
+    expected_rows: int | None
+    platform_user_id: str | None
 
 
 class SupportClient:
@@ -77,3 +88,25 @@ class SupportClient:
         tmp.write_bytes(r.content)
         tmp.replace(dest)
         return dest
+
+    # --- процесс правок (экземпляр с токеном fixer) ---------------------------
+
+    def claim_fix(self) -> FixJob | None:
+        r = self._request("POST", "/api/duty/fixes/claim")
+        if r.status_code == 204:
+            return None
+        d = r.json()
+        expected = d.get("expectedRows")
+        return FixJob(id=str(d["id"]), job=d["job"], kind=d.get("kind") or "sql",
+                      expected_rows=int(expected) if expected is not None else None,
+                      platform_user_id=d.get("platformUserId") or None)
+
+    def post_review(self, fix_id: str, ok: bool, rows: int, warnings: list[str], refusal: str | None) -> None:
+        self._request("POST", f"/api/duty/fixes/{quote(fix_id, safe='')}/review",
+                      json={"ok": ok, "rows": rows, "warnings": list(warnings), "refusal": refusal})
+
+    def post_result(self, fix_id: str, ok: bool, rows: int, verify_text: str, reason: str,
+                    job: Literal["execute", "rollback"]) -> None:
+        """`job` — какое задание было забрано: Support по нему решает DONE/FAILED/ROLLED_BACK."""
+        self._request("POST", f"/api/duty/fixes/{quote(fix_id, safe='')}/result",
+                      json={"job": job, "ok": ok, "rows": rows, "verifyText": verify_text, "reason": reason})
