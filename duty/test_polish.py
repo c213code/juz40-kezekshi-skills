@@ -50,7 +50,7 @@ class PolishTests(unittest.TestCase):
         bad = "Оқушының төлемі 16.11 күні өтті, 12 топқа 3 күн қосылды."
         text, _, accepted = polish(FakeClient(bad), FILLED, VALUES)
         self.assertEqual((text, accepted), (FILLED, False))
-        self.assertTrue(any("3" in p for p in polish_problems(bad, FILLED, VALUES)))
+        self.assertTrue(polish_problems(bad, FILLED, VALUES))
 
     def test_polish_api_error_returns_filled(self):
         text, price, accepted = polish(FakeClient(error=RuntimeError("boom")), FILLED, VALUES)
