@@ -107,10 +107,11 @@ def spend(conn: sqlite3.Connection, since: datetime) -> float:
 
 def share_as_is(conn: sqlite3.Connection, scenario_id: str | None, days: int,
                 now: datetime) -> tuple[int, int]:
-    """(отправлено без правок, всего отправленных) за `days` дней; `scenario_id=None` — все сценарии.
-    Ответы, которые дежурный разобрал сам (`self`) или не тронул, в счёт не идут."""
+    """(отправлено без правок, всего с отметкой) за `days` дней; `scenario_id=None` — все сценарии.
+    В «всего» входят sent_as_is, sent_edited и self (ответ агента не пригодился как есть);
+    случаи без отметки дежурного в счёт не идут."""
     sql = ("SELECT COALESCE(SUM(duty_action = 'sent_as_is'), 0), COUNT(*) FROM cases "
-           "WHERE duty_action IN ('sent_as_is', 'sent_edited') AND received_at >= ?")
+           "WHERE duty_action IN ('sent_as_is', 'sent_edited', 'self') AND received_at >= ?")
     args: list = [_iso(now - timedelta(days=days))]
     if scenario_id is not None:
         sql += " AND scenario_id = ?"

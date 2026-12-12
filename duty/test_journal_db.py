@@ -108,9 +108,15 @@ class JournalTest(unittest.TestCase):
         add(self.conn, "b", 10, scenario="s2", action="sent_edited")
         add(self.conn, "old", 60 * 24 * 10, action="sent_as_is")
         add(self.conn, "me", 10, action="self")
-        self.assertEqual(share_as_is(self.conn, "s1", 7, NOW), (1, 1))
+        self.assertEqual(share_as_is(self.conn, "s1", 7, NOW), (1, 2))
+        self.assertEqual(share_as_is(self.conn, None, 7, NOW), (1, 3))
+        self.assertEqual(share_as_is(self.conn, None, 30, NOW), (2, 4))
+
+    def test_share_as_is_self_in_denominator(self):
+        add(self.conn, "a", 10, action="sent_as_is")
+        add(self.conn, "s", 10, action="self")
+        add(self.conn, "n", 10)
         self.assertEqual(share_as_is(self.conn, None, 7, NOW), (1, 2))
-        self.assertEqual(share_as_is(self.conn, None, 30, NOW), (2, 3))
 
     def test_set_action_validates(self):
         add(self.conn, "a", 1)
