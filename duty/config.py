@@ -1,7 +1,8 @@
 """Настройки исполнителя: читаются из /etc/kezekshi/executor.env."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 
@@ -46,24 +47,27 @@ def _number(env: Mapping[str, str], name: str, default: float) -> float:
     if not raw:
         return default
     try:
-        return float(raw)
+        value = float(raw)
     except ValueError:
-        raise ConfigError(f"Переменная {name} должна быть числом, а не {raw!r}")
+        raise ConfigError(f"Переменная {name} должна быть числом, а не {raw!r}") from None
+    if not math.isfinite(value) or value <= 0:
+        raise ConfigError(f"Переменная {name} должна быть конечным числом больше нуля, а не {raw!r}")
+    return value
 
 
 @dataclass(frozen=True)
 class Config:
     support_url: str
-    support_token: str
-    ro_dsn: str
-    anthropic_api_key: str
+    support_token: str = field(repr=False)
+    ro_dsn: str = field(repr=False)
+    anthropic_api_key: str = field(repr=False)
     repo_root: Path
     mirrors: list[Path]
     cases_dir: Path
     fixes_dir: Path
     journal_path: Path
-    logs_env: dict[str, str]
-    sentry_token: str | None
+    logs_env: dict[str, str] = field(repr=False)
+    sentry_token: str | None = field(repr=False)
     day_alert_usd: float = 5.0
     month_alert_usd: float = 150.0
 

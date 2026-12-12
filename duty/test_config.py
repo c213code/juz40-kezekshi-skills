@@ -19,9 +19,10 @@ BASE = {
 }
 
 
-def write_env(text: str, mode: int = 0o600) -> Path:
-    d = tempfile.mkdtemp()
-    p = Path(d) / "executor.env"
+def write_env(case: unittest.TestCase, text: str, mode: int = 0o600) -> Path:
+    d = tempfile.TemporaryDirectory()
+    case.addCleanup(d.cleanup)
+    p = Path(d.name) / "executor.env"
     p.write_text(text, encoding="utf-8")
     p.chmod(mode)
     return p
@@ -35,12 +36,12 @@ class ConfigTest(unittest.TestCase):
         self.assertIn("RO_DSN", str(cm.exception))
 
     def test_wide_permissions_rejected(self):
-        p = write_env("A=1\n", 0o644)
+        p = write_env(self, "A=1\n", 0o644)
         with self.assertRaises(ConfigError):
             load_env_file(p)
 
     def test_comments_and_blank_lines(self):
-        p = write_env("# коммент\n\nA=1\n  B = x=y \nC=\"q\"\n")
+        p = write_env(self, "# коммент\n\nA=1\n  B = x=y \nC=\"q\"\n")
         self.assertEqual(load_env_file(p), {"A": "1", "B": "x=y", "C": "q"})
 
     def test_defaults_alert_thresholds(self):
@@ -66,12 +67,27 @@ class ConfigTest(unittest.TestCase):
         self.assertIsNone(cfg.sentry_token)
 
     def test_bad_number(self):
-        with self.assertRaises(ConfigError):
-            Config.from_env(dict(BASE, DAY_ALERT_USD="много"))
+        for bad in ("много", "nan", "inf", "-inf", "0", "-5"):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                Config.from_env(dict(BASE, DAY_ALERT_USD=bad))
+
+    def test_repr_hides_secrets(self):
+        secrets = {
+            "SUPPORT_EXECUTOR_TOKEN": "sup-secret-1",
+            "RO_DSN": "postgresql://u:dsn-secret-2@h/db",
+            "ANTHROPIC_API_KEY": "ant-secret-3",
+            "SENTRY_TOKEN": "sentry-secret-4",
+            "LOGS_SERVICE_TOKEN": "logs-secret-5",
+        }
+        env = dict(BASE, LOGS_SERVICE_URL="u", **secrets)
+        text = repr(Config.from_env(env))
+        for value in secrets.values():
+            self.assertNotIn(value, text)
+        self.assertIn("support_url", text)
 
     def test_from_file(self):
         text = "".join(f"{k}={v}\n" for k, v in BASE.items())
-        cfg = Config.from_file(write_env(text))
+        cfg = Config.from_file(write_env(self, text))
         self.assertEqual(cfg.ro_dsn, BASE["RO_DSN"])
 
 
