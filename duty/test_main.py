@@ -1,9 +1,10 @@
 import asyncio
 import json
+import os
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -26,7 +27,10 @@ class Cfg:
     def __init__(self, d):
         self.cases_dir = Path(d) / "cases"
         self.journal_path = Path(d) / "journal.sqlite"
+        self.fixes_dir = Path(d) / "fixes"
+        self.day_alert_usd, self.month_alert_usd = 5.0, 150.0
         self.cases_dir.mkdir()
+        self.fixes_dir.mkdir()
 
 
 class Server:
@@ -212,6 +216,122 @@ class MainTest(unittest.IsolatedAsyncioTestCase):
         s = Server()
         await self.run_until(s, lambda: s.feedback_after)
         self.assertEqual(s.feedback_after[0], "2026-12-12T08:00:00.000Z")
+
+
+class FakeSupport:
+    def __init__(self, fail=False):
+        self.sent, self.fail = [], fail
+
+    def notify(self, to, text):
+        if self.fail:
+            raise RuntimeError("нет сети")
+        self.sent.append((to, text))
+
+
+def utc(day, hour, minute=0, month=12):
+    """Время в Алматы (UTC+5) -> aware UTC. 2026-12-14 — понедельник."""
+    return datetime(2026, month, day, hour, minute, tzinfo=timezone(timedelta(hours=5))).astimezone(timezone.utc)
+
+
+class SchedulerTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cfg = Cfg(self.tmp.name)
+        self.journal = open_journal(self.cfg.journal_path)
+        self.deps = Deps(cfg=self.cfg, client=None, scenarios={}, index="", execute=None, journal=self.journal,
+                         agent=None, now=lambda: utc(12, 12))
+        self.support = FakeSupport()
+        self.sent: set[str] = set()
+        record(self.journal, mk_answer("t1"), mk_task("t1"), utc(12, 10), 1.0, [], {})
+
+    async def tick(self, now, last=None, support=None):
+        return await main.scheduler_tick(self.deps, support or self.support, now, self.sent, last)
+
+    def to(self, who):
+        return [t for w, t in self.support.sent if w == who]
+
+    async def test_evening_report_at_18_once(self):
+        await self.tick(utc(12, 17, 59))
+        self.assertEqual(self.to("duty"), [])
+        await self.tick(utc(12, 18, 0))
+        await self.tick(utc(12, 18, 30))
+        self.assertEqual(len(self.to("duty")), 1)
+        self.assertIn("Случаев: 1", self.to("duty")[0])
+
+    async def test_evening_not_resent_after_restart(self):
+        await self.tick(utc(12, 18, 0))
+        self.sent = main._load_sent(main._state_path(self.deps))  # «перезапуск»
+        await self.tick(utc(12, 19, 0))
+        self.assertEqual(len(self.to("duty")), 1)
+
+    async def test_evening_skipped_on_empty_day(self):
+        await self.tick(utc(13, 18, 0))
+        self.assertEqual(self.to("duty"), [])
+        await self.tick(utc(13, 19, 0))
+        self.assertEqual(self.to("duty"), [])
+
+    async def test_weekly_monday_9_to_owner(self):
+        await self.tick(utc(14, 8, 59))
+        self.assertEqual(self.to("owner"), [])
+        await self.tick(utc(14, 9, 0))
+        await self.tick(utc(14, 9, 40))
+        self.assertEqual(len(self.to("owner")), 1)
+        self.assertIn("Сводка", self.to("owner")[0])
+
+    async def test_weekly_not_on_other_days(self):
+        await self.tick(utc(13, 10, 0))  # воскресенье
+        self.assertEqual(self.to("owner"), [])
+
+    async def test_cost_alert_to_owner_once_per_day(self):
+        record(self.journal, mk_answer("big", cost=9.0), mk_task("big"), utc(12, 11), 1.0, [], {})
+        last = await self.tick(utc(12, 12, 0))
+        self.assertEqual(len(self.to("owner")), 1)
+        self.assertEqual(last, utc(12, 12, 0))
+        await self.tick(utc(12, 12, 11), last)
+        self.assertEqual(len(self.to("owner")), 1)
+
+    async def test_cost_checked_every_10_minutes(self):
+        last = await self.tick(utc(12, 12, 0))
+        record(self.journal, mk_answer("big", cost=9.0), mk_task("big"), utc(12, 12, 1), 1.0, [], {})
+        last = await self.tick(utc(12, 12, 5), last)  # рано
+        self.assertEqual(self.to("owner"), [])
+        await self.tick(utc(12, 12, 10), last)
+        self.assertEqual(len(self.to("owner")), 1)
+
+    async def test_failed_send_retried_next_tick(self):
+        record(self.journal, mk_answer("big", cost=9.0), mk_task("big"), utc(12, 11), 1.0, [], {})
+        await self.tick(utc(12, 18, 0), support=FakeSupport(fail=True))
+        self.assertEqual(self.sent & {"evening:2026-12-12"}, set())
+        self.assertFalse(any(k.startswith("cost-") for k in self.sent))
+        await self.tick(utc(12, 18, 30))
+        self.assertEqual(len(self.to("duty")), 1)
+        self.assertEqual(len(self.to("owner")), 1)
+
+    async def test_cleanup_daily_removes_old_case(self):
+        old = self.cfg.cases_dir / "55"
+        old.mkdir()
+        t = (utc(12, 12) - timedelta(days=40)).timestamp()
+        os.utime(old, (t, t))
+        await self.tick(utc(12, 12))
+        self.assertFalse(old.exists())
+        self.assertIn("cleanup:2026-12-12", self.sent)
+
+    async def test_scheduler_runs_inside_loop(self):
+        s = Server()
+        support = SupportClient("https://s.example.com", "tok", httpx.Client(transport=httpx.MockTransport(s)))
+        deps = Deps(cfg=self.cfg, client=None, scenarios={}, index="", execute=None, journal=self.journal,
+                    agent=None, now=lambda: utc(12, 18, 5))
+        stop = asyncio.Event()
+        t = asyncio.create_task(main.loop(deps, support, stop, schedule_every=0.02, **FAST))
+        for _ in range(300):
+            if s.notifications:
+                break
+            await asyncio.sleep(0.01)
+        stop.set()
+        await asyncio.wait_for(t, 2)
+        self.assertEqual(s.notifications[0]["to"], "duty")
+        self.assertTrue(main._state_path(deps).exists())
 
 
 class BuildDepsTest(unittest.TestCase):

@@ -1,7 +1,8 @@
 """Цикл исполнителя на VM: `python duty/main.py --env /etc/kezekshi/executor.env`.
 
-Три независимых asyncio-задачи: отметка «жив» (раз в 60 с), отметки дежурного из Support
-(раз в минуту → журнал и `final.txt`) и забор заданий по одному. Блокирующие вызовы
+Четыре независимых asyncio-задачи: отметка «жив» (раз в 60 с), отметки дежурного из Support
+(раз в минуту → журнал и `final.txt`), планировщик отчётов (вечерний отчёт 18:00 по Алматы, сводка
+по понедельникам 09:00, сигналы расхода раз в 10 мин, уборка раз в сутки) и забор заданий по одному. Блокирующие вызовы
 (HTTP, SQLite не в счёт) уходят в потоки; журнал открыт одним соединением и используется
 только из потока цикла.
 
@@ -10,7 +11,9 @@
   удаляются после; pipeline копирует их в `<случай>/photos/` (внутри разрешённых папок агента);
 - `case_index.jsonl` рядом с журналом: строки `{"taskId", "caseRef"}`, чтобы отметка
   дежурного нашла папку случая и после перезапуска (папка = cases_dir/<caseRef>);
-- `feedback_cursor.txt` рядом с журналом: курсор `after` для `/api/duty/feedback`.
+- `feedback_cursor.txt` рядом с журналом: курсор `after` для `/api/duty/feedback`;
+- `reports_state.json` рядом с журналом: ключи уже отправленных отчётов и сигналов (день/месяц),
+  чтобы перезапуск ничего не слал повторно.
 """
 from __future__ import annotations
 
@@ -22,12 +25,14 @@ import os
 import shutil
 import signal
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _paths  # noqa: E402,F401
+import reports  # noqa: E402
 from journal_db import open_journal, set_action  # noqa: E402
 from model import Answer, Task  # noqa: E402
 from pipeline import Deps  # noqa: E402
@@ -40,6 +45,9 @@ MAX_PHOTOS = 3
 ANSWER_ATTEMPTS = 3
 FEEDBACK_PAGES_PER_TICK = 10
 HANDLE_TIMEOUT = 600.0
+EVENING_HOUR = 18
+WEEKLY_HOUR = 9  # понедельник
+COST_CHECK_EVERY = timedelta(minutes=10)
 
 Handle = Callable[..., Awaitable[Answer]]
 
@@ -135,6 +143,95 @@ async def _feedback(deps: Deps, support: SupportClient, index: dict[str, str],
         await _sleep(stop, every)
 
 
+def _state_path(deps: Deps) -> Path:
+    return Path(deps.cfg.journal_path).with_name("reports_state.json")
+
+
+def _load_sent(path: Path) -> set[str]:
+    try:
+        return set(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def _save_sent(path: Path, sent: set[str]) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(sorted(sent), ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+async def scheduler_tick(deps: Deps, support: SupportClient, now: datetime, sent: set[str],
+                         last_cost_check: datetime | None) -> datetime | None:
+    """Один проход планировщика; `now` — параметр (aware). Ключ попадает в `sent` и на диск
+    только после успешной отправки, иначе следующий проход попробует снова.
+    Возвращает время последней проверки расхода."""
+    local = now.astimezone(reports.ALMATY)
+    today = local.date().isoformat()
+    path = _state_path(deps)
+
+    async def send(to: str, text: str, *keys: str) -> None:
+        await asyncio.to_thread(support.notify, to, text)
+        sent.update(keys)
+        _save_sent(path, sent)
+
+    async def step(name: str, coro_fn) -> None:
+        try:
+            await coro_fn()
+        except Exception as e:  # noqa: BLE001 — один сбой не мешает остальным шагам
+            log.warning("планировщик, %s: %s", name, e)
+
+    async def evening() -> None:
+        key = f"evening:{today}"
+        if local.hour < EVENING_HOUR or key in sent:
+            return
+        if reports.count_day(deps.journal, local.date()) == 0:
+            sent.add(key)  # пустой день: отчёт не шлём
+            _save_sent(path, sent)
+            return
+        await send("duty", reports.evening_report(deps.journal, local.date()), key)
+
+    async def weekly() -> None:
+        key = f"weekly:{today}"
+        if local.weekday() != 0 or local.hour < WEEKLY_HOUR or key in sent:
+            return
+        await send("owner", reports.weekly_summary(deps.journal, now), key)
+
+    async def cleanup() -> None:
+        key = f"cleanup:{today}"
+        if key in sent:
+            return
+        n = await asyncio.to_thread(reports.cleanup, Path(deps.cfg.cases_dir), Path(deps.cfg.fixes_dir), now)
+        log.info("уборка: удалено %d", n)
+        sent.add(key)
+        _save_sent(path, sent)
+
+    async def costs() -> None:
+        nonlocal last_cost_check
+        if last_cost_check is not None and now - last_cost_check < COST_CHECK_EVERY:
+            return
+        last_cost_check = now
+        trial = set(sent)
+        alerts = reports.cost_alerts(deps.journal, now, deps.cfg.day_alert_usd, deps.cfg.month_alert_usd, trial)
+        if alerts:  # ключи сигналов закрепляются только после отправки
+            await send("owner", "\n".join(alerts), *(trial - sent))
+
+    for name, fn in (("вечерний отчёт", evening), ("недельная сводка", weekly),
+                     ("расход", costs), ("уборка", cleanup)):
+        await step(name, fn)
+    return last_cost_check
+
+
+async def _scheduler(deps: Deps, support: SupportClient, stop: asyncio.Event, every: float) -> None:
+    sent = _load_sent(_state_path(deps))
+    last_cost: datetime | None = None
+    while not stop.is_set():
+        try:
+            last_cost = await scheduler_tick(deps, support, deps.now(), sent, last_cost)
+        except Exception as e:  # noqa: BLE001
+            log.warning("планировщик: %s", e)
+        await _sleep(stop, every)
+
+
 async def _download_photos(support: SupportClient, task: Task, cases_dir: Path) -> tuple[list[Path], Path | None]:
     """До 3 фото во временную папку; сбой одного фото не мешает заданию."""
     if not task.photos:
@@ -194,13 +291,14 @@ async def _process(deps: Deps, support: SupportClient, index: dict[str, str], ta
 
 
 async def loop(deps: Deps, support: SupportClient, stop: asyncio.Event, *, handle: Handle = pipeline_handle,
-               idle: float = 5.0, heartbeat_every: float = 60.0, feedback_every: float = 60.0,
+               idle: float = 5.0, heartbeat_every: float = 60.0, feedback_every: float = 60.0, schedule_every: float = 30.0,
                backoff_start: float = 1.0, backoff_max: float = 60.0,
                handle_timeout: float = HANDLE_TIMEOUT) -> None:
     """Главный цикл. Параметры времени переопределяются в тестах."""
     index = _load_index(deps)
     side = [asyncio.create_task(_heartbeat(support, stop, heartbeat_every)),
-            asyncio.create_task(_feedback(deps, support, index, stop, feedback_every))]
+            asyncio.create_task(_feedback(deps, support, index, stop, feedback_every)),
+            asyncio.create_task(_scheduler(deps, support, stop, schedule_every))]
     delay = backoff_start
     try:
         while not stop.is_set():
