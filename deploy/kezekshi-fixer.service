@@ -24,7 +24,6 @@ ReadOnlyPaths=/var/lib/kezekshi/fixes
 StateDirectory=kezekshi/fixer-state
 StateDirectoryMode=0700
 ReadWritePaths=/var/lib/kezekshi/fixer-state
-ReadWritePaths=/var/lib/kezekshi/fixer-state
 
 [Install]
 WantedBy=multi-user.target

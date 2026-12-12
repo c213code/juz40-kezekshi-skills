@@ -43,6 +43,7 @@ import signal
 import sys
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -74,6 +75,7 @@ NO_PLATFORM_USER = "у дежурного нет платформенного id
 NOT_REVIEWED = "правка не проходила ревью процесса правок или изменилась после него"
 ALREADY_DONE = "эту правку уже выполняли"
 ALREADY_EVICTED = "этот сброс кеша уже выполняли"
+KEEP = timedelta(days=30)
 FLUSH_ALERT_AFTER = 5  # подряд неудачных повторов outbox до сигнала владельцу
 FLUSH_ALERT = "процесс правок не может отправить результат в Support, приём правок остановлен"
 _FIX_ID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
@@ -241,6 +243,36 @@ class State:
     def save_review(self, fix_id: str, digest: str) -> None:
         _write_atomic(self.root / "reviewed" / f"{fix_id}.json", json.dumps({"sha256": digest}) + "\n")
 
+    def drop_review(self, fix_id: str) -> None:
+        if isinstance(fix_id, str) and _FIX_ID.fullmatch(fix_id):
+            (self.root / "reviewed" / f"{fix_id}.json").unlink(missing_ok=True)
+
+    def prune(self, now: datetime, keep: timedelta) -> int:
+        """Записи ревью и строки журнала сбросов старше `keep`; возвращает число удалённых."""
+        removed = 0
+        cutoff = now - keep
+        for path in (self.root / "reviewed").glob("*.json"):
+            try:
+                if datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) < cutoff:
+                    path.unlink()
+                    removed += 1
+            except FileNotFoundError:
+                continue
+        log_path = self.root / "evicts.jsonl"
+        if log_path.exists():
+            keep_lines = []
+            for e in self._evicts():
+                try:
+                    fresh = datetime.fromisoformat(e["at"]) >= cutoff
+                except (KeyError, TypeError, ValueError):
+                    fresh = False
+                if fresh:
+                    keep_lines.append(json.dumps(e) + "\n")
+                else:
+                    removed += 1
+            _write_atomic(log_path, "".join(keep_lines))
+        return removed
+
     def review_digest(self, fix_id: str) -> str | None:
         try:
             return json.loads((self.root / "reviewed" / f"{fix_id}.json").read_text(encoding="utf-8"))["sha256"]
@@ -341,6 +373,11 @@ class Fixer:
         self._flush_failures = 0
         self._flush_alerted = False  # сигнал один раз, до первого успешного повтора
 
+    def cleanup(self) -> None:
+        """Раз в сутки: копии строк в базе, записи ревью и журнал сбросов старше 30 дней."""
+        self.db.cleanup()
+        self.state.prune(self.now(), KEEP)
+
     # --- вход ---
 
     def handle(self, job: FixJob) -> None:
@@ -359,14 +396,15 @@ class Fixer:
             log.error("правка %s (%s): сбой %s", job.id, job.job, _db_error(e))
             self.fail(job.id, job.job, f"сбой ({_db_error(e)})")
 
-    def fail(self, fix_id: str, job: str, what: str) -> None:
-        """Отказ по забранному заданию (в том числе неразобранному ответу claim)."""
+    def fail(self, fix_id: str, job: str, what: str, *, started: bool = True) -> None:
+        """Отказ по забранному заданию. `started=False` — задание не начинали (неразобранный ответ claim)."""
+        tail = "проверь вручную, выполнилось ли действие" if started else "задание не выполнялось"
         if job == "review":
             self._send("review", fix_id, {"ok": False, "rows": 0, "warnings": [],
                                           "refusal": f"{what}: проверка не завершена"})
         elif job in ("execute", "rollback"):
             self._send("result", fix_id, {"job": job, "ok": False, "rows": 0, "verifyText": "",
-                                          "reason": f"{what}: проверь вручную, выполнилось ли действие"})
+                                          "reason": f"{what}: {tail}"})
         else:
             log.error("правка %s: задание %r не разобрано, ответить некуда", fix_id, job)
             try:
@@ -417,8 +455,11 @@ class Fixer:
         for path in self.state.outbox():
             try:
                 item = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                log.error("outbox: файл %s не читается, пропущен", path.name)
+                if item["kind"] not in ("review", "result") or not isinstance(item["body"], dict):
+                    raise ValueError("kind/body")
+                str(item["id"])
+            except (OSError, ValueError, KeyError, TypeError):
+                self._quarantine(path)
                 continue
             try:
                 self._deliver(item["kind"], item["id"], item["body"])
@@ -430,6 +471,18 @@ class Fixer:
             path.unlink(missing_ok=True)
             sent += 1
         return sent
+
+    def _quarantine(self, path: Path) -> None:
+        """Нечитаемый файл outbox — в outbox/bad/, чтобы очередь шла дальше; владельцу сигнал."""
+        log.error("outbox: файл %s не читается, перенесён в bad/", path.name)
+        bad = path.parent / "bad"
+        bad.mkdir(mode=0o700, exist_ok=True)
+        path.replace(bad / path.name)
+        try:
+            self.support.notify("owner", f"Процесс правок: неотправленный итог {path.name} не читается, "
+                                         "перенесён в outbox/bad — разбери вручную")
+        except Exception as e:  # noqa: BLE001
+            log.error("сигнал владельцу о bad/ не ушёл: %s", type(e).__name__)
 
     def _review_out(self, job: FixJob, ok: bool, rows: int, warnings: list[str], refusal: str | None) -> None:
         self._send("review", job.id, {"ok": ok, "rows": rows, "warnings": list(warnings), "refusal": refusal})
@@ -527,11 +580,16 @@ class Fixer:
     # --- задания ---
 
     def _review(self, job: FixJob) -> None:
+        # Любой отказ или сбой удаляет прежнюю запись ревью: «Выполнить» по старому одобрению невозможно.
         try:
             rows, warnings, digest = self._review_checks(job)
         except Refusal as e:
+            self.state.drop_review(job.id)
             self._review_out(job, False, 0, [], str(e))
             return
+        except BaseException:
+            self.state.drop_review(job.id)
+            raise
         self.state.save_review(job.id, digest)  # до ответа: «Выполнить» появится только после записи
         self._review_out(job, True, rows, warnings, None)
 
@@ -650,8 +708,6 @@ async def _every(stop: asyncio.Event, seconds: float, name: str, fn: Callable[[]
 
 def build_fixer(cfg: FixerConfig, support: SupportClient, platform_http: Any) -> Fixer:
     """Зависимости из настроек (только на VM: нужны anthropic и psycopg)."""
-    from functools import partial
-
     import anthropic
 
     from db import make_executor
@@ -686,7 +742,7 @@ async def fixer_loop(cfg: FixerConfig | None, support: Any, stop: asyncio.Event,
         platform_http = httpx.Client()
         fixer = build_fixer(cfg, support, platform_http)
     side = [asyncio.create_task(_every(stop, heartbeat_every, "heartbeat", support.heartbeat)),
-            asyncio.create_task(_every(stop, cleanup_every, "уборка копий", fixer.db.cleanup))]
+            asyncio.create_task(_every(stop, cleanup_every, "уборка", fixer.cleanup))]
     delay = backoff_start
     try:
         while not stop.is_set():
@@ -699,7 +755,8 @@ async def fixer_loop(cfg: FixerConfig | None, support: Any, stop: asyncio.Event,
                 except BadFixJob as e:
                     log.error("claim: %s", e)
                     if e.fix_id:
-                        await asyncio.to_thread(fixer.fail, e.fix_id, e.job, "задание не разобрано")
+                        await asyncio.to_thread(partial(fixer.fail, e.fix_id, e.job, "задание не разобрано",
+                                                                started=False))
                     continue
                 if job is None:
                     delay = backoff_start

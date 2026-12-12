@@ -326,6 +326,36 @@ class ExecuteTest(unittest.TestCase):
         env.fixer.handle(job(j="execute"))
         self.assertEqual(env.support.results[-1]["reason"], fx.NOT_REVIEWED)
 
+    def test_review_refusal_drops_previous_record(self):
+        self.env.ro.total = 5
+        self.env.fixer.handle(job())  # повторное ревью отказало
+        self.assertFalse(self.env.support.reviews[-1]["ok"])
+        self.assertFalse((self.env.state / "reviewed" / f"{FIX_ID}.json").exists())
+        self.env.ro.total = 3
+        self.env.fixer.handle(job(j="execute"))
+        self.assertEqual(self.env.support.results[-1]["reason"], fx.NOT_REVIEWED)
+
+    def test_review_crash_drops_previous_record(self):
+        self.env.db.primary_key = lambda table: (_ for _ in ()).throw(RuntimeError("boom"))
+        with self.assertLogs("kezekshi.fixer", "ERROR"):
+            self.env.fixer.handle(job())
+        self.assertFalse((self.env.state / "reviewed" / f"{FIX_ID}.json").exists())
+
+    def test_cleanup_prunes_state_older_than_30_days(self):
+        st = self.env.fixer.state
+        old_review = self.env.state / "reviewed" / f"{FIX_ID}.json"
+        old_ts = (NOW - timedelta(days=31)).timestamp()
+        os.utime(old_review, (old_ts, old_ts))
+        st.save_review("55555555-5555-5555-5555-555555555555", "x")
+        st.log_evict("old", NOW - timedelta(days=31))
+        st.log_evict("new", NOW - timedelta(days=1))
+        self.env.fixer.cleanup()
+        self.assertEqual(self.env.db.cleaned, 1)
+        self.assertFalse(old_review.exists())
+        self.assertIsNotNone(st.review_digest("55555555-5555-5555-5555-555555555555"))
+        self.assertFalse(st.evicted("old"))
+        self.assertTrue(st.evicted("new"))
+
     def test_params_changed_after_review_refused(self):
         data = fix_file()
         data["params"]["restore_to"] = "17"
@@ -443,6 +473,27 @@ class OutboxTest(unittest.TestCase):
             self.env.fixer.flush_outbox()
         self.assertEqual(len(alerts()), 2)
 
+    def test_422_kept_in_outbox_and_alerts(self):
+        from support import SupportError
+        self.env.support.error = SupportError("HTTP 422", 422)
+        self.env.fixer.handle(job(j="rollback"))
+        for _ in range(5):
+            self.env.fixer.flush_outbox()
+        self.assertEqual(len(self.env.fixer.state.outbox()), 1)
+        self.assertIn(("owner", fx.FLUSH_ALERT), self.env.support.notes)
+
+    def test_unreadable_outbox_file_moved_to_bad(self):
+        from support import SupportError
+        self.env.support.error = SupportError("HTTP 502", 502)
+        self.env.fixer.handle(job(j="rollback"))
+        outbox = self.env.state / "outbox"
+        (outbox / "00000000T000000000000-result-broken.json").write_text("{не json", encoding="utf-8")
+        self.env.support.error = None
+        self.assertEqual(self.env.fixer.flush_outbox(), 1)  # очередь пошла дальше
+        self.assertEqual(self.env.fixer.state.outbox(), [])
+        self.assertTrue((outbox / "bad" / "00000000T000000000000-result-broken.json").exists())
+        self.assertEqual([to for to, _ in self.env.support.notes], ["owner"])
+
     def test_409_counts_as_delivered(self):
         from support import SupportError
         self.env.support.error = SupportError("HTTP 409", 409)
@@ -484,6 +535,8 @@ class OutboxTest(unittest.TestCase):
             asyncio.run(asyncio.wait_for(run(), 5))
         r = support.results[0]
         self.assertEqual((r["id"], r["job"], r["ok"]), (FIX_ID, "execute", False))
+        self.assertIn("задание не выполнялось", r["reason"])
+        self.assertNotIn("выполнилось ли", r["reason"])
 
 
 class RollbackTest(unittest.TestCase):
