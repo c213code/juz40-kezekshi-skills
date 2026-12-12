@@ -32,7 +32,8 @@ class Cfg:
 class Server:
     """Фальшивый Support: очередь заданий и счётчики вызовов."""
 
-    def __init__(self, tasks=(), fail_first=0, feedback=None):
+    def __init__(self, tasks=(), fail_first=0, feedback=None, answer_statuses=()):
+        self.answer_statuses, self.answer_attempts, self.notifications = list(answer_statuses), 0, []
         self.tasks, self.fail_first, self.calls = list(tasks), fail_first, []
         self.answers, self.feedback = [], feedback or []
         self.feedback_after = []
@@ -46,8 +47,16 @@ class Server:
                 self.fail_first -= 1
                 return httpx.Response(500)
             return httpx.Response(200, json=self.tasks.pop(0)) if self.tasks else httpx.Response(204)
+        if path == "/api/duty/notify":
+            self.notifications.append(json.loads(r.content))
+            return httpx.Response(200, json={"ok": True})
         if path.endswith("/answer"):
+            self.answer_attempts += 1
             self.answers.append(json.loads(r.content))
+            if self.answer_statuses:
+                st = self.answer_statuses.pop(0)
+                if st >= 400:
+                    return httpx.Response(st)
             return httpx.Response(200, json={"ok": True})
         if path == "/api/duty/heartbeat":
             return httpx.Response(200, json={"ok": True})
@@ -80,10 +89,10 @@ class MainTest(unittest.IsolatedAsyncioTestCase):
         return Deps(cfg=self.cfg, client=None, scenarios={}, index="", execute=None, journal=self.journal,
                     agent=None, now=lambda: datetime(2026, 12, 12, tzinfo=timezone.utc))
 
-    async def run_until(self, server, cond, timeout=3.0):
+    async def run_until(self, server, cond, timeout=3.0, **extra):
         support = SupportClient("https://s.example.com", "tok", httpx.Client(transport=httpx.MockTransport(server)))
         stop = asyncio.Event()
-        t = asyncio.create_task(main.loop(self.deps(), support, stop, handle=self.fake_handle, **FAST))
+        t = asyncio.create_task(main.loop(self.deps(), support, stop, handle=self.fake_handle, **{**FAST, **extra}))
         for _ in range(int(timeout / 0.01)):
             if cond():
                 break
@@ -149,6 +158,54 @@ class MainTest(unittest.IsolatedAsyncioTestCase):
         await self.run_until(s, lambda: (self.cfg.journal_path.with_name("feedback_cursor.txt")).exists())
         self.assertEqual(self.cfg.journal_path.with_name("feedback_cursor.txt").read_text().strip(),
                          "2026-12-12T11:00:00.000Z")
+
+    async def test_answer_409_is_done_without_retry(self):
+        s = Server([TASK_JSON], answer_statuses=[409])
+        await self.run_until(s, lambda: s.answers)
+        await asyncio.sleep(0.1)
+        self.assertEqual(s.answer_attempts, 1)
+        self.assertEqual(s.notifications, [])
+
+    async def test_answer_other_4xx_not_retried_and_duty_notified(self):
+        s = Server([TASK_JSON], answer_statuses=[400, 200, 200])
+        await self.run_until(s, lambda: s.notifications)
+        self.assertEqual(s.answer_attempts, 1)
+        self.assertEqual(s.notifications[0]["to"], "duty")
+        self.assertIn(TASK_JSON["messageLink"], s.notifications[0]["text"])
+
+    async def test_answer_5xx_retried_then_lost_notifies(self):
+        s = Server([TASK_JSON], answer_statuses=[500, 500, 500])
+        await self.run_until(s, lambda: s.notifications)
+        self.assertEqual(s.answer_attempts, main.ANSWER_ATTEMPTS)
+        self.assertIn("Агент не смог отправить разбор", s.notifications[0]["text"])
+
+    async def test_5xx_then_ok_no_notification(self):
+        s = Server([TASK_JSON], answer_statuses=[500])
+        await self.run_until(s, lambda: s.answer_attempts >= 2)
+        await asyncio.sleep(0.1)
+        self.assertEqual(s.notifications, [])
+
+    async def test_handle_timeout_posts_executor_timeout_answer(self):
+        async def hang(task, deps, photos=None):
+            await asyncio.sleep(30)
+        self.fake_handle = hang
+        s = Server([TASK_JSON])
+        await self.run_until(s, lambda: s.answers, handle_timeout=0.05)
+        a = s.answers[0]
+        self.assertIsNone(a["chat"])
+        self.assertEqual(a["flags"], ["executor_timeout"])
+        self.assertEqual(a["taskId"], "t1")
+
+    async def test_feedback_bad_item_does_not_block_cursor_or_others(self):
+        record(self.journal, mk_answer("t1"), mk_task("t1"), datetime(2026, 12, 12, tzinfo=timezone.utc), 1.0, [], {})
+        s = Server(feedback=[{"taskId": "t1", "action": "self", "finalText": None}, "мусор",
+                             {"taskId": ["x"], "action": "self"}])
+        cur = self.cfg.journal_path.with_name("feedback_cursor.txt")
+        await self.run_until(s, lambda: cur.exists())
+        self.assertEqual(cur.read_text().strip(), "2026-12-12T11:00:00.000Z")
+        self.assertFalse(cur.with_name(cur.name + ".tmp").exists())
+        row = self.journal.execute("SELECT duty_action FROM cases WHERE task_id='t1'").fetchone()
+        self.assertEqual(row[0], "self")
 
     async def test_cursor_used_on_restart(self):
         self.cfg.journal_path.with_name("feedback_cursor.txt").write_text("2026-12-12T08:00:00.000Z\n")

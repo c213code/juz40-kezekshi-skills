@@ -18,6 +18,7 @@ import argparse
 import asyncio
 import json
 import logging
+import os
 import shutil
 import signal
 import sys
@@ -31,13 +32,14 @@ from journal_db import open_journal, set_action  # noqa: E402
 from model import Answer, Task  # noqa: E402
 from pipeline import Deps  # noqa: E402
 from pipeline import handle as pipeline_handle  # noqa: E402
-from support import SupportClient  # noqa: E402
+from support import SupportClient, SupportError  # noqa: E402
 
 log = logging.getLogger("kezekshi.executor")
 
 MAX_PHOTOS = 3
 ANSWER_ATTEMPTS = 3
 FEEDBACK_PAGES_PER_TICK = 10
+HANDLE_TIMEOUT = 600.0
 
 Handle = Callable[..., Awaitable[Answer]]
 
@@ -91,18 +93,22 @@ async def _heartbeat(support: SupportClient, stop: asyncio.Event, every: float) 
 
 
 def _apply_feedback(deps: Deps, index: dict[str, str], items: list[dict]) -> None:
+    """Ошибка одной отметки логируется и пропускается: курсор не должен застревать на ней."""
     for it in items:
-        tid, action = it.get("taskId"), it.get("action")
         try:
-            set_action(deps.journal, tid, action)  # идемпотентно: дубль на границе страницы не страшен
-        except (KeyError, ValueError):
-            log.warning("отметка для неизвестного задания или действия: %s %s", tid, action)
-            continue
-        final, ref = it.get("finalText"), index.get(tid)
-        if final and ref:
-            folder = Path(deps.cfg.cases_dir) / ref
-            if folder.is_dir():
-                (folder / "final.txt").write_text(final, encoding="utf-8")
+            tid, action = it.get("taskId"), it.get("action")
+            try:
+                set_action(deps.journal, tid, action)  # идемпотентно: дубль на границе страницы не страшен
+            except (KeyError, ValueError):
+                log.warning("отметка для неизвестного задания или действия: %s %s", tid, action)
+                continue
+            final, ref = it.get("finalText"), index.get(tid)
+            if final and ref:
+                folder = Path(deps.cfg.cases_dir) / ref
+                if folder.is_dir():
+                    (folder / "final.txt").write_text(final, encoding="utf-8")
+        except Exception as e:  # noqa: BLE001
+            log.warning("отметка пропущена (%s): %s", type(e).__name__, e)
 
 
 async def _feedback(deps: Deps, support: SupportClient, index: dict[str, str],
@@ -119,7 +125,9 @@ async def _feedback(deps: Deps, support: SupportClient, index: dict[str, str],
                 _apply_feedback(deps, index, items)  # журнал — только из потока цикла
                 if nxt and nxt != cursor:
                     cursor = nxt
-                    path.write_text(cursor + "\n", encoding="utf-8")
+                    tmp = path.with_name(path.name + ".tmp")  # атомарно: обрыв не оставит половину файла
+                    tmp.write_text(cursor + "\n", encoding="utf-8")
+                    os.replace(tmp, path)
                 if not items:
                     break
         except Exception as e:  # noqa: BLE001
@@ -142,11 +150,23 @@ async def _download_photos(support: SupportClient, task: Task, cases_dir: Path) 
     return paths, tmp
 
 
+def _timeout_answer(task: Task) -> Answer:
+    return Answer(task_id=task.id, case_ref="", chat=None,
+                  duty="Агент не уложился во время обработки, разбери сам", reason="", risk=None,
+                  flags=["executor_timeout"], path="skip", scenario_id=None, outcome=None, fix=None,
+                  cost_usd=0.0, session_id=None)
+
+
 async def _process(deps: Deps, support: SupportClient, index: dict[str, str], task: Task,
-                   handle: Handle, backoff_start: float, stop: asyncio.Event) -> None:
+                   handle: Handle, backoff_start: float, stop: asyncio.Event,
+                   handle_timeout: float = HANDLE_TIMEOUT) -> None:
     photos, tmp = await _download_photos(support, task, Path(deps.cfg.cases_dir))
     try:
-        answer = await handle(task, deps, photos)
+        try:
+            answer = await asyncio.wait_for(handle(task, deps, photos), timeout=handle_timeout)
+        except asyncio.TimeoutError:
+            log.error("задание %s: обработка дольше %.0f с", task.id, handle_timeout)
+            answer = _timeout_answer(task)
     finally:
         if tmp is not None:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -157,16 +177,26 @@ async def _process(deps: Deps, support: SupportClient, index: dict[str, str], ta
             await asyncio.to_thread(support.answer, answer)
             return
         except Exception as e:  # noqa: BLE001
+            status = e.status if isinstance(e, SupportError) else None
+            if status == 409:  # Support уже принял ответ на это задание
+                return
             log.warning("ответ по заданию %s не принят (%d/%d): %s", task.id, attempt, ANSWER_ATTEMPTS, e)
+            if status is not None and 400 <= status < 500:
+                break  # повтор не поможет
             if attempt < ANSWER_ATTEMPTS:
                 await _sleep(stop, delay)
                 delay *= 2
-    log.error("ответ по заданию %s потерян; сторож Support сообщит дежурному", task.id)
+    log.error("ответ по заданию %s потерян", task.id)
+    try:
+        await asyncio.to_thread(support.notify, "duty", f"Агент не смог отправить разбор: {task.message_link}")
+    except Exception as e:  # noqa: BLE001
+        log.warning("уведомление о потерянном ответе не ушло: %s", e)
 
 
 async def loop(deps: Deps, support: SupportClient, stop: asyncio.Event, *, handle: Handle = pipeline_handle,
                idle: float = 5.0, heartbeat_every: float = 60.0, feedback_every: float = 60.0,
-               backoff_start: float = 1.0, backoff_max: float = 60.0) -> None:
+               backoff_start: float = 1.0, backoff_max: float = 60.0,
+               handle_timeout: float = HANDLE_TIMEOUT) -> None:
     """Главный цикл. Параметры времени переопределяются в тестах."""
     index = _load_index(deps)
     side = [asyncio.create_task(_heartbeat(support, stop, heartbeat_every)),
@@ -180,7 +210,7 @@ async def loop(deps: Deps, support: SupportClient, stop: asyncio.Event, *, handl
                     delay = backoff_start
                     await _sleep(stop, idle)
                     continue
-                await _process(deps, support, index, task, handle, backoff_start, stop)
+                await _process(deps, support, index, task, handle, backoff_start, stop, handle_timeout)
                 delay = backoff_start
             except Exception as e:  # noqa: BLE001 — сеть и Support не роняют процесс
                 log.warning("цикл: %s (пауза %.0f с)", e, delay)

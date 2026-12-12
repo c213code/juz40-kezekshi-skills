@@ -52,6 +52,11 @@ class SupportTest(unittest.TestCase):
         with self.assertRaises(SupportError):
             client(lambda r: httpx.Response(500)).claim()
 
+    def test_error_carries_status(self):
+        with self.assertRaises(SupportError) as cm:
+            client(lambda r: httpx.Response(409)).heartbeat()
+        self.assertEqual(cm.exception.status, 409)
+
     def test_answer_body_shape(self):
         fix = FixProposal(fix_id="fx1", scenario_id="s1", outcome=2, params={"login": "секрет"},
                           expected_rows=1, summary="сброс", kind="sql")

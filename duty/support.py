@@ -15,7 +15,11 @@ from model import Answer, Task
 
 
 class SupportError(Exception):
-    """Support вернул ошибку или недоступен."""
+    """Support вернул ошибку или недоступен. `status` — код HTTP (None при сбое сети)."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
 
 
 class SupportClient:
@@ -30,7 +34,7 @@ class SupportClient:
         except httpx.HTTPError as e:
             raise SupportError(f"{method} {path}: {type(e).__name__}") from e
         if r.status_code >= 400:
-            raise SupportError(f"{method} {path}: HTTP {r.status_code}")
+            raise SupportError(f"{method} {path}: HTTP {r.status_code}", r.status_code)
         return r
 
     def claim(self) -> Task | None:
