@@ -278,8 +278,12 @@ class PipelineTest(unittest.TestCase):
     def test_photos_paths_go_to_agent(self):
         agent = StubAgent()
         photo = Path(self.tmp.name) / "p1.jpg"
-        self.run_handle(make_task("что-то странное"), self.deps(FakeClient(), agent), photos=[photo])
-        self.assertIn(str(photo), agent.calls[0]["task"].text)
+        photo.write_bytes(b"IMG")
+        answer = self.run_handle(make_task("что-то странное"), self.deps(FakeClient(), agent), photos=[photo])
+        copied = self.cfg.cases_dir / answer.case_ref / "photos" / "p1.jpg"
+        self.assertEqual(copied.read_bytes(), b"IMG")
+        self.assertIn(str(copied), agent.calls[0]["task"].text)
+        self.assertNotIn(str(photo), agent.calls[0]["task"].text)
 
     def test_exception_becomes_answer(self):
         agent = StubAgent(error=ConnectionError("транспорт SDK"))

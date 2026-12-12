@@ -10,6 +10,7 @@ import dataclasses
 import json
 import os
 import re
+import shutil
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
@@ -266,9 +267,26 @@ async def handle(task: Task, deps: Deps, photos: list[Path] | None = None) -> An
     return answer
 
 
+def _copy_photos(photos: list[Path] | None, case_dir: Path) -> list[Path]:
+    """Копирует скачанные фото в `<случай>/photos/`: агент читает только внутри папки случая."""
+    if not photos:
+        return []
+    dest = case_dir / "photos"
+    dest.mkdir(exist_ok=True)
+    copied: list[Path] = []
+    for p in photos:
+        p = Path(p)
+        if p.is_file():
+            target = dest / p.name
+            shutil.copyfile(p, target)
+            copied.append(target)
+    return copied
+
+
 async def _handle(task: Task, deps: Deps, photos: list[Path] | None, acc: _Run) -> Answer:
     started = deps.now()
     case_dir = _case_dir(deps.cfg, task)
+    photos = _copy_photos(photos, case_dir)
     case_ref = acc.case_ref = case_dir.name
     texts = _previous_texts(case_dir) + [task.text]
     _write_json(case_dir / "task.json", {**dataclasses.asdict(task), "texts": texts})

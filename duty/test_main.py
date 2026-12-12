@@ -157,5 +157,19 @@ class MainTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(s.feedback_after[0], "2026-12-12T08:00:00.000Z")
 
 
+class BuildDepsTest(unittest.TestCase):
+    def test_build_deps_makes_no_connections(self):
+        from test_agent_tools import make_cfg
+        repo = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as d:
+            cfg = make_cfg(Path(d), repo_root=repo, ro_dsn="postgresql://ro:x@127.0.0.1:1/none")
+            deps = main.build_deps(cfg)  # недоступный адрес: упало бы, если бы подключались
+            self.assertTrue(deps.scenarios)
+            self.assertTrue(deps.index)
+            self.assertTrue(callable(deps.execute))
+            self.assertTrue(cfg.journal_path.exists())
+            deps.journal.close()
+
+
 if __name__ == "__main__":
     unittest.main()
