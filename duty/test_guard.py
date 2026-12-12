@@ -56,6 +56,46 @@ class AnswerFlagsTest(unittest.TestCase):
                   "password=qwerty", "Password = qwerty"):
             self.assertIn("secret", answer_flags(s, ""), s)
 
+    def test_phone_with_separators_flagged(self):
+        for num in ("8-700-000-00-02", "7 700 000 00 02", "8 (700) 000-00-02"):
+            self.assertIn("foreign_contact", answer_flags(f"Звоните {num}.", "без номера"), num)
+
+    def test_iin_with_spaces_flagged(self):
+        self.assertIn("foreign_contact", answer_flags("ИИН 1234 5678 9012.", "без ИИН"))
+
+    def test_separated_number_from_request_allowed(self):
+        self.assertEqual(answer_flags("Номер 8-700-000-00-01.", "тел +7 700 000 00 01"), [])
+
+    def test_dates_and_short_numbers_not_contact(self):
+        txt = "Оплата 16.11.2026 в 21:51, группа 12, код 404, 16.11 и 5000 тенге."
+        self.assertEqual(answer_flags(txt, ""), [])
+
+    def test_bare_domain_flagged(self):
+        for t in ("evil.com/login", "bit.ly/abc", "www.evil.com", "evil.kz"):
+            self.assertIn("link", answer_flags(f"Откройте {t} сейчас.", ""), t)
+
+    def test_bare_allowed_domain_ok(self):
+        self.assertEqual(answer_flags("Откройте juz40-edu.kz/login или app.juz40.kz.", ""), [])
+
+    def test_bare_domain_false_positives(self):
+        self.assertEqual(answer_flags("Это т.б. 16.11 и конец.Начало, почта a@example.com.", "a@example.com"), [])
+
+    def test_password_repeated(self):
+        req = "Құпия сөз: Abc12345 жұмыс істемейді"
+        self.assertIn("password_repeated", answer_flags("Введите Abc12345.", req))
+        self.assertNotIn("password_repeated", answer_flags("Сбросьте пароль.", req))
+        req2 = "student1@example.com\nInabat1977"
+        self.assertIn("password_repeated", answer_flags("Пароль Inabat1977.", req2))
+
+    def test_more_secrets(self):
+        for s in ("ghp_abcdefghij1234", "github_pat_abcdefghij12", "AKIAABCDEFGHIJKLMNOP",
+                  "sk_live_abc123", "https://user:pass@host/x", "mysql://h/db", "redis://h",
+                  "jdbc:postgresql://h", "api_key: abc", "token=abc", "secret = x", "passwd: x"):
+            self.assertIn("secret", answer_flags(s, ""), s)
+
+    def test_newline_separates_sentences(self):
+        self.assertIn("too_long", answer_flags("Раз\nДва\nТри\nЧетыре", ""))
+
 
 class RequestFlagsTest(unittest.TestCase):
     def test_password_detected_kk_ru(self):
@@ -74,6 +114,8 @@ class RequestFlagsTest(unittest.TestCase):
         self.assertIn("money", request_flags("төлем өтпеді"))
         self.assertIn("money", request_flags("нужен возврат"))
         self.assertNotIn("money", request_flags("не открывается урок"))
+        for t in ("оплачено", "платеж", "платёж", "деньги", "5000 тенге"):
+            self.assertIn("money", request_flags(t), t)
 
 
 class RiskForTest(unittest.TestCase):
