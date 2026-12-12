@@ -187,8 +187,8 @@ def _tree(sql: str):
     return strip(json.loads(parse_sql_json(sql))["stmts"])
 
 
-def _numbered(sql: str) -> str:
-    names: list[str] = []
+def _numbered(sql: str, names: list[str] | None = None) -> str:
+    names = [] if names is None else names
     def one(m):
         if m.group(1) not in names:
             names.append(m.group(1))
@@ -228,7 +228,7 @@ class RoundTripTest(unittest.TestCase):
                     if "TransactionStmt" not in t["stmt"]]
             got = []
             for st in split_fix(sql):
-                got.extend(_tree(_numbered(st.sql)))
+                got.extend(_tree(_numbered(st.sql, list(names))))
             self.assertEqual(got, want, sql[:80])
             for st in split_fix(sql):
                 self.assertNotIn("--", st.sql)
