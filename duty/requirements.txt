@@ -1,0 +1,6 @@
+PyYAML>=6.0
+anthropic
+claude-agent-sdk
+psycopg[binary]>=3.2
+pglast>=7
+httpx
