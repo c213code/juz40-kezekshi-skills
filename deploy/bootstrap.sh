@@ -116,7 +116,10 @@ KEZEKSHI_FIXES_DIR=/var/lib/kezekshi/fixes
 KEZEKSHI_JOURNAL=/var/lib/kezekshi/journal/journal.sqlite
 # Домашняя папка процесса агента (сессии Agent SDK)
 KEZEKSHI_AGENT_HOME=/var/lib/kezekshi/agent-home
-# Логи (по желанию)
+# Логи (по желанию). Внутри сети — Elasticsearch напрямую: ES_URL=http://<es-host>:9200,
+# ES_AUTH="Basic <base64 логин:пароль>" для пользователя только на чтение (пусто, если ES без пароля).
+ES_URL=
+ES_AUTH=
 LOGS_SERVICE_URL=
 LOGS_SERVICE_TOKEN=
 SENTRY_TOKEN=

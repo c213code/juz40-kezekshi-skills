@@ -82,7 +82,8 @@ class Config:
     def from_env(cls, env: Mapping[str, str]) -> "Config":
         mirrors = [Path(p) for p in env.get("KEZEKSHI_MIRRORS", "").split(":") if p]
         logs_env = {
-            k: env[k] for k in ("LOGS_SERVICE_URL", "LOGS_SERVICE_TOKEN") if env.get(k)
+            k: env[k] for k in ("LOGS_SERVICE_URL", "LOGS_SERVICE_TOKEN", "ES_URL", "ES_AUTH")
+            if env.get(k)
         }
         return cls(
             support_url=_required(env, "SUPPORT_URL"),

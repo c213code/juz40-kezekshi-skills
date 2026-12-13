@@ -56,10 +56,12 @@ class ConfigTest(unittest.TestCase):
 
     def test_optional_and_mapping(self):
         env = dict(BASE, KEZEKSHI_MIRRORS="/a:/b", LOGS_SERVICE_URL="u",
-                   LOGS_SERVICE_TOKEN="t", SENTRY_TOKEN="s", DAY_ALERT_USD="7")
+                   LOGS_SERVICE_TOKEN="t", ES_URL="http://es:9200", ES_AUTH="Basic x",
+                   SENTRY_TOKEN="s", DAY_ALERT_USD="7")
         cfg = Config.from_env(env)
         self.assertEqual(cfg.mirrors, [Path("/a"), Path("/b")])
-        self.assertEqual(cfg.logs_env, {"LOGS_SERVICE_URL": "u", "LOGS_SERVICE_TOKEN": "t"})
+        self.assertEqual(cfg.logs_env, {"LOGS_SERVICE_URL": "u", "LOGS_SERVICE_TOKEN": "t",
+                                        "ES_URL": "http://es:9200", "ES_AUTH": "Basic x"})
         self.assertEqual(cfg.sentry_token, "s")
         self.assertEqual(cfg.day_alert_usd, 7.0)
         self.assertEqual(cfg.support_token, "tok")

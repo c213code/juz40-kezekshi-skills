@@ -61,7 +61,7 @@ echo "Скилл"
 if [ -f "$SKILL/SKILL.md" ]; then
     ok "скилл подключён"
     python3 "$SKILL/scripts/check_playbooks.py" >/dev/null 2>&1 && ok "плейбуки проходят проверку" || bad "проверка плейбуков нашла нарушения"
-    python3 "$SKILL/scripts/logs.py" --check >/dev/null 2>&1 && ok "логи: Kibana отвечает" || bad "логи недоступны: проверь KIBANA_URL и сеть"
+    python3 "$SKILL/scripts/logs.py" --check >/dev/null 2>&1 && ok "логи отвечают" || bad "логи недоступны: проверь ES_URL / KIBANA_URL и сеть"
 else
     bad "нет $SKILL: запусти add-duty-user.sh"
 fi
@@ -197,6 +197,29 @@ PYEOF
     }
     r=$(hb kezekshi "$EXEC_REPO" "$ETC/executor.env" SUPPORT_EXECUTOR_TOKEN "$PY") && ok "heartbeat с токеном исполнителя" || bad "heartbeat исполнителя: ${r#НЕТ }"
     r=$(hb kezekshi-fix "$FIX_REPO" "$ETC/fixer.env" SUPPORT_FIXER_TOKEN "$FIX_PY") && ok "heartbeat с токеном fixer" || bad "heartbeat fixer: ${r#НЕТ }"
+
+    # 4б. Логи с окружением исполнителя (ES_URL / LOGS_SERVICE_*), как их увидит агент
+    r=$(as_user kezekshi "$PY" -I - "$EXEC_REPO" "$ETC/executor.env" 2>&1 <<'PYEOF'
+import os, subprocess, sys; sys.path.insert(0, sys.argv[1] + "/duty")
+from config import load_env_file
+env = load_env_file(sys.argv[2])
+keys = ("ES_URL", "ES_AUTH", "LOGS_SERVICE_URL", "LOGS_SERVICE_TOKEN")
+run_env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": os.environ.get("HOME", "/tmp")}
+run_env.update({k: env[k] for k in keys if env.get(k)})
+if not any(env.get(k) for k in ("ES_URL", "LOGS_SERVICE_URL")):
+    print("SKIP"); sys.exit(0)
+res = subprocess.run([sys.executable, sys.argv[1] + "/kezekshi/scripts/logs.py", "--check"],
+                     env=run_env, capture_output=True, text=True, timeout=30)
+if res.returncode != 0:
+    print("НЕТ " + (res.stderr.strip().splitlines() or ["код " + str(res.returncode)])[-1][:200]); sys.exit(1)
+print("ok " + res.stdout.strip()[:200])
+PYEOF
+    ) || true
+    case "$r" in
+        SKIP) warn "логи исполнителя: ES_URL и LOGS_SERVICE_URL не заданы, агент будет без логов" ;;
+        ok*) ok "логи исполнителя: ${r#ok }" ;;
+        *) bad "логи исполнителя: ${r#НЕТ }" ;;
+    esac
 
     # 5. Копии кода не содержат ссылок наружу: через ссылку агент мог бы выйти из разрешённых папок
     mirrors=$(as_user kezekshi grep -E '^KEZEKSHI_MIRRORS=' "$ETC/executor.env" 2>/dev/null | head -1 | cut -d= -f2-)
