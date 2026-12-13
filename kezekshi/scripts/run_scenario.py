@@ -43,6 +43,7 @@ class Result:
     fix_params: dict | None
     results: dict[str, list[dict]] = field(default_factory=dict)
     reason: str = ""
+    evict_key: str | None = None  # ключ кеша для сброса кнопкой (исход с `evict`)
 
 
 def _lookup(alias: str, name: str, results: dict[str, list[dict]], inputs: dict[str, str]):
@@ -92,16 +93,31 @@ def _is_empty(value) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
-def fill(template: str, results: dict[str, list[dict]], inputs: dict[str, str]) -> str:
-    """Подставляет `{alias.поле}`, `{input.имя}` и фильтры `|date`, `|almaty`."""
+def _substitute(template: str, results: dict[str, list[dict]], inputs: dict[str, str], on_value=None) -> str:
+    """Общий цикл подстановки; `on_value` получает каждое подставленное значение по порядку."""
     def sub(m: re.Match) -> str:
         alias, name, flt = m.groups()
         ref = f"{alias}.{name}"
         value = _lookup(alias, name, results, inputs)
         if _is_empty(value):
             raise FillError(f"{ref}: пустое значение")
-        return _apply_filter(value, flt, ref)
+        text = _apply_filter(value, flt, ref)
+        if on_value is not None:
+            on_value(text)
+        return text
     return _PLACEHOLDER.sub(sub, template)
+
+
+def fill(template: str, results: dict[str, list[dict]], inputs: dict[str, str]) -> str:
+    """Подставляет `{alias.поле}`, `{input.имя}` и фильтры `|date`, `|almaty`."""
+    return _substitute(template, results, inputs)
+
+
+def filled_values(template: str, results: dict[str, list[dict]], inputs: dict[str, str]) -> list[str]:
+    """Значения каждой подстановки после фильтров, по порядку (для проверки выровненного ответа)."""
+    values: list[str] = []
+    _substitute(template, results, inputs, values.append)
+    return values
 
 
 # fix.params из исполнителя «Правки»: сценарий их не знает, кнопка подставляет сама (executor.user_id — аккаунт
@@ -171,7 +187,9 @@ def run(s: Scenario, text: str, execute: Executor) -> Result:
             if o.fix:
                 fix_params = _resolve_params(o.fix.params, results, inputs, executor_ok=True)
                 fix_params["expected_rows"] = evaluate_count(o.fix.expected_rows, results)
-            return Result(s.id, i, answer, duty, o.risk, None, fix_params, results, "")
+            # пустая подстановка в ключе -> FillError -> дежурному (как у answer): пустой ключ нельзя отдавать кнопке
+            evict_key = fill(o.evict, results, inputs) if o.evict is not None else None
+            return Result(s.id, i, answer, duty, o.risk, None, fix_params, results, "", evict_key)
         return agent("ни одно условие не подошло", results)
     except (ConditionError, FillError) as e:
         return agent(str(e), results)

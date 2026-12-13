@@ -52,6 +52,17 @@ def write(tmp, rel, text):
 
 
 class LoadTest(unittest.TestCase):
+    def test_loads_evict(self):
+        text = MINIMAL.replace('    risk: money\n', '    risk: data\n    evict: "userProfileCache::{student.id}"\n', 1)
+        s = load(write(self.tmp, "lessons/lessons-not-visible.yaml", text))
+        self.assertEqual(s.outcomes[1].evict, "userProfileCache::{student.id}")
+        self.assertIsNone(s.outcomes[0].evict)
+
+    def test_evict_must_be_string(self):
+        text = MINIMAL.replace('    risk: money\n', '    risk: data\n    evict: 5\n', 1)
+        with self.assertRaises(ScenarioError):
+            load(write(self.tmp, "lessons/lessons-not-visible.yaml", text))
+
     def setUp(self):
         self._td = tempfile.TemporaryDirectory()
         self.tmp = self._td.name

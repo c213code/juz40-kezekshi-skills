@@ -1,0 +1,18 @@
+[Unit]
+Description=Кезекші: исполнитель дежурного (забирает задания из Support)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=kezekshi
+WorkingDirectory=/opt/kezekshi/repo
+# Секреты исполнитель читает сам из файла 0600 (владелец kezekshi). EnvironmentFile
+# не используем: процесс агента (Agent SDK) не должен унаследовать пароли в окружении.
+ExecStart=/opt/kezekshi/venv/bin/python duty/main.py --env /etc/kezekshi/executor.env
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
