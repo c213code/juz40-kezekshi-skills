@@ -168,7 +168,7 @@ def make_can_use_tool(allowed: set[str], case_dir: Path, roots: list[Path]):
 # --- настройки и запуск ----------------------------------------------------
 
 _SECRET_NAMES = {"RO_DSN", "SUPPORT_EXECUTOR_TOKEN", "LOGS_SERVICE_TOKEN", "SENTRY_TOKEN",
-                 "KIBANA_AUTH", "PGPASSWORD", "DATABASE_URL"}
+                 "KIBANA_AUTH", "ES_AUTH", "PGPASSWORD", "DATABASE_URL"}
 _SECRET_LIKE = re.compile(r"TOKEN|PASSWORD|PASSWD|SECRET|DSN|CREDENTIAL|AUTH|API_KEY", re.I)
 
 

@@ -4,7 +4,9 @@
 Екі жол (бірінші қолжетімдісі қолданылады):
   1. juz40-vpn-logs сервисі — VPN керек емес, кезекшілерге ыңғайлы:
        LOGS_SERVICE_URL=https://<logs-host>  LOGS_SERVICE_TOKEN=<bearer токен>
-  2. Kibana тікелей — VPN керек:
+  2. Elasticsearch тікелей — компания желісінде (VM) немесе VPN арқылы:
+       ES_URL=http://<es-host>:9200  [ES_AUTH="Basic ..." | "ApiKey ..."]
+  3. Kibana тікелей — VPN керек (жаңа Kibana-да /api/console/proxy жабық болуы мүмкін):
        KIBANA_URL=http://<kibana-host>:5601  [KIBANA_AUTH="Basic ..." | "ApiKey ..."]
 
 Мысалдар:
@@ -62,11 +64,13 @@ def backends():
     found = []
     if os.environ.get("LOGS_SERVICE_URL") and os.environ.get("LOGS_SERVICE_TOKEN"):
         found.append("service")
+    if os.environ.get("ES_URL"):
+        found.append("es")
     if os.environ.get("KIBANA_URL"):
         found.append("kibana")
     if not found:
         die("Логтарға жол берілмеген. Не LOGS_SERVICE_URL + LOGS_SERVICE_TOKEN (juz40-vpn-logs), "
-            "не KIBANA_URL (VPN қосулы болсын) керек.", 3)
+            "не ES_URL, не KIBANA_URL (VPN қосулы болсын) керек.", 3)
     # Жақында түскен көзді 10 минут айналып өтеміз: әр шақыруда оның тайм-аутын күтпеу үшін.
     alive = [mode for mode in found if not _recently_down(mode)]
     return alive if alive and len(found) > 1 else found
@@ -98,6 +102,7 @@ def _mark_down(mode):
 
 HINTS = {
     "service": "Mac-та VPN қосулы болса, сервистің туннелі үзіледі (бір конфиг — бір қосылу): VPN-ды өшіріңіз.",
+    "es": "Elasticsearch тек компания желісінен ашылады: VM-нен немесе VPN арқылы ма?",
     "kibana": "Kibana тек VPN арқылы ашылады: VPN қосулы ма?",
 }
 
@@ -175,7 +180,15 @@ def kibana_request(method, path, body=None):
     return http(method, os.environ["KIBANA_URL"].rstrip("/") + path, headers, body)
 
 
-def kibana_search(args, start, end):
+def es_request(method, path, body=None):
+    headers = {"Content-Type": "application/json"}
+    if os.environ.get("ES_AUTH"):
+        headers["Authorization"] = os.environ["ES_AUTH"]
+    return http(method, os.environ["ES_URL"].rstrip("/") + path, headers, body)
+
+
+def kibana_search(args, start, end, direct=False):
+    """direct=True — сол сұраныс Elasticsearch-ке тікелей (ES_URL), Kibana-сыз."""
     filters = [{"range": {"@timestamp": {"gte": start.isoformat(), "lte": end.isoformat()}}}]
     for value, field in ((args.request_id, "requestId"), (args.user, "username"),
                          (args.mapping, "requestMapping"), (args.text, "message")):
@@ -190,8 +203,11 @@ def kibana_search(args, start, end):
         query["bool"]["minimum_should_match"] = 1
     body = {"size": args.size, "sort": [{"@timestamp": {"order": "desc"}}], "track_total_hits": True,
             "query": query, "_source": SAFE_FIELDS}
-    path = "/api/console/proxy?" + urllib.parse.urlencode({"path": f"{INDEX}/_search", "method": "POST"})
-    res = kibana_request("POST", path, body)
+    if direct:
+        res = es_request("POST", f"/{INDEX}/_search?ignore_unavailable=true&allow_no_indices=true", body)
+    else:
+        path = "/api/console/proxy?" + urllib.parse.urlencode({"path": f"{INDEX}/_search", "method": "POST"})
+        res = kibana_request("POST", path, body)
     hits = []
     for h in res.get("hits", {}).get("hits", []):
         src = h.get("_source", {})
@@ -293,6 +309,9 @@ def main():
                 if isinstance(res, dict) and res.get("ok") is False:
                     raise Unavailable(f"сервис жауап берді, бірақ ok=false: {json.dumps(res, ensure_ascii=False)[:200]}")
                 return f"OK (juz40-vpn-logs): {json.dumps(res, ensure_ascii=False)[:200]}"
+            if mode == "es":
+                st = es_request("GET", "/")
+                return f'OK (Elasticsearch): {st.get("cluster_name")} {st.get("version", {}).get("number")}'
             st = kibana_request("GET", "/api/status")
             return f'OK (Kibana): {st.get("name")} {st.get("version", {}).get("number")}'
         print(with_fallback(check)[1])
@@ -304,7 +323,8 @@ def main():
 
     start, end = time_range(args)
     mode, (total, hits) = with_fallback(
-        lambda m: (service_search if m == "service" else kibana_search)(args, start, end))
+        lambda m: service_search(args, start, end) if m == "service"
+        else kibana_search(args, start, end, direct=(m == "es")))
     period = f"{start.astimezone(ALMATY):%d.%m %H:%M} — {end.astimezone(ALMATY):%d.%m %H:%M}"
 
     if args.count_users:
