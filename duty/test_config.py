@@ -29,6 +29,13 @@ def write_env(case: unittest.TestCase, text: str, mode: int = 0o600) -> Path:
 
 
 class ConfigTest(unittest.TestCase):
+    def test_fixes_switch(self):
+        self.assertTrue(Config.from_env(BASE).fixes_enabled)
+        self.assertTrue(Config.from_env(dict(BASE, KEZEKSHI_FIXES="on")).fixes_enabled)
+        self.assertFalse(Config.from_env(dict(BASE, KEZEKSHI_FIXES="OFF")).fixes_enabled)
+        with self.assertRaises(ConfigError):
+            Config.from_env(dict(BASE, KEZEKSHI_FIXES="no"))
+
     def test_missing_var_named(self):
         env = {k: v for k, v in BASE.items() if k != "RO_DSN"}
         with self.assertRaises(ConfigError) as cm:

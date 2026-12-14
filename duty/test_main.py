@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -110,6 +111,36 @@ class MainTest(unittest.IsolatedAsyncioTestCase):
         await self.run_until(s, lambda: s.answers)
         self.assertEqual([t.id for t, _ in self.handled], ["t1"])
         self.assertEqual(s.answers[0]["taskId"], "t1")
+
+    async def test_manual_fix_sent_after_answer(self):
+        async def with_sql(task, deps, photos=None):
+            a = await self.fake_handle(task, deps, photos)
+            a.manual_fix = "UPDATE progresses SET status = 'X' WHERE id = 'p1';"
+            return a
+        s = Server([TASK_JSON])
+        support = SupportClient("https://s.example.com", "tok", httpx.Client(transport=httpx.MockTransport(s)))
+        stop = asyncio.Event()
+        t = asyncio.create_task(main.loop(self.deps(), support, stop, handle=with_sql, **FAST))
+        for _ in range(200):
+            if s.notifications:
+                break
+            await asyncio.sleep(0.01)
+        stop.set()
+        await asyncio.wait_for(t, 2)
+        self.assertEqual(len(s.answers), 1)
+        self.assertNotIn("manual", json.dumps(s.answers[0]))
+        self.assertEqual(s.notifications[0]["to"], "duty")
+        self.assertIn("WHERE id = 'p1'", s.notifications[0]["text"])
+
+    def test_manual_fix_never_truncated(self):
+        a = Answer(task_id="t", case_ref="7", chat=None, duty="", reason="", risk=None, flags=[], path="scenario",
+                   scenario_id=None, outcome=None, fix=None, cost_usd=0.0, session_id=None,
+                   manual_fix="SELECT 1;" * 600)
+        task = SimpleNamespace(chat_title="Кураторы", message_link="https://t.me/c/1/2")
+        text = main.manual_fix_message(task, a)
+        self.assertLessEqual(len(text), main.NOTIFY_MAX)
+        self.assertNotIn("SELECT 1;", text)
+        self.assertIn("answer.md", text)
 
     async def test_loop_survives_500(self):
         s = Server([TASK_JSON], fail_first=3)

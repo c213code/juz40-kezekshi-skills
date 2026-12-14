@@ -255,6 +255,23 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(set(seen), {"triage", "polish", "run"})
         self.assertNotIn(main, seen.values())
 
+    def test_fixes_off_gives_manual_sql_instead_of_button(self):
+        import dataclasses
+        self.cfg = dataclasses.replace(self.cfg, fixes_enabled=False)
+        deps = self.deps(FakeClient(scenario_id="lesson-locked"))
+        answer = self.run_handle(make_task(FIXTURE.text), deps)
+        self.assertEqual(answer.path, "scenario")
+        self.assertIsNone(answer.fix)
+        self.assertFalse(any(self.cfg.fixes_dir.glob("*.json")) if self.cfg.fixes_dir.exists() else False)
+        self.assertIn("Правка вручную", answer.duty)
+        sql = answer.manual_fix
+        self.assertIn("'p1'", sql)
+        self.assertIn("'s1'", sql)
+        self.assertNotIn(":progress_id", sql)
+        self.assertIn("ожидается строк: 1", sql)
+        md = (self.cfg.cases_dir / answer.case_ref / "answer.md").read_text(encoding="utf-8")
+        self.assertIn("'p1'", md)
+
     def test_fix_file_removed_on_failure(self):
         deps = self.deps(FakeClient(scenario_id="lesson-locked"))
         self.journal.close()  # запись в журнал упадёт после сборки правки

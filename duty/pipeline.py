@@ -26,7 +26,8 @@ from journal_db import record, same_scenario_last_hour
 from model import Answer, FixProposal, Task
 from polish import MODEL as POLISH_MODEL
 from polish import polish
-from run_scenario import MISSING_CONTACT, Executor, Result, filled_values, run
+from db import param_matches
+from run_scenario import EXECUTOR_PLACEHOLDERS, MISSING_CONTACT, Executor, Result, filled_values, run
 from scenario import Scenario
 from triage import MODEL as TRIAGE_MODEL
 from triage import triage
@@ -156,6 +157,40 @@ def _fix_proposal(result: Result, case_ref: str, acc: _Run) -> FixProposal | Non
                        kind=kind)
 
 
+_INT = re.compile(r"-?\d+")
+
+
+def _sql_literal(value: str) -> str:
+    """Значение для показа в SQL: целое как есть, остальное — строкой в кавычках."""
+    return value if _INT.fullmatch(value) else "'" + value.replace("'", "''") + "'"
+
+
+def manual_fix_text(fix, proposal: FixProposal) -> str:
+    """Готовый SQL для ручного выполнения (KEZEKSHI_FIXES=off): шаблон сценария с
+    подставленными значениями. Только для показа дежурному: сам код его не выполняет."""
+    if proposal.kind == "evict":
+        return (f"Сбросить кеш вручную: POST /v1/test/evicting?prefix={proposal.params['key']} — "
+                "один вызов, не в цикле.")
+    executor = set(EXECUTOR_PLACEHOLDERS.values())
+    values = {k: v for k, v in proposal.params.items()}
+    out, pos = [], 0
+    sql = fix.sql.strip()
+    for m in param_matches(sql):
+        name = m.group(1)
+        value = values.get(name)
+        out.append(sql[pos:m.start()])
+        if value is None or value in executor:
+            out.append(f":{name}")  # подставляет дежурный (например, свой id для waived_by)
+        else:
+            out.append(_sql_literal(value))
+        pos = m.end()
+    out.append(sql[pos:])
+    left = sorted({k for k, v in values.items() if v in executor})
+    note = f" Подставь сам: {', '.join(':' + k for k in left)} (твой user id)." if left else ""
+    return (f"Правка вручную (ожидается строк: {proposal.expected_rows}).{note} "
+            "Сначала проверь число строк SELECT-ом с тем же WHERE.\n\n" + "".join(out))
+
+
 # --- пути -----------------------------------------------------------------
 
 async def _scenario_answer(deps: Deps, s: Scenario, text: str, result: Result, case_ref: str,
@@ -171,10 +206,18 @@ async def _scenario_answer(deps: Deps, s: Scenario, text: str, result: Result, c
         if not accepted:
             flags.append("polish_rejected")
     fix = _fix_proposal(result, case_ref, acc)
-    return Answer(task_id="", case_ref=case_ref, chat=chat, duty=result.duty,
+    duty, manual = result.duty, None
+    if fix is not None and not deps.cfg.fixes_enabled:
+        # Без процесса правок кнопки «Выполнить» нет: файл правки не пишем,
+        # готовый SQL уходит дежурному отдельным сообщением (main.py).
+        acc.fix_file = None
+        manual = manual_fix_text(s.outcomes[result.outcome].fix, fix)
+        duty = f"{duty}\nПравка вручную — SQL отдельным сообщением."
+        fix = None
+    return Answer(task_id="", case_ref=case_ref, chat=chat, duty=duty,
                   reason=f"{s.title}, исход {result.outcome}", risk=result.risk, flags=flags,
                   path="scenario", scenario_id=s.id, outcome=result.outcome, fix=fix,
-                  cost_usd=0.0, session_id=None)
+                  cost_usd=0.0, session_id=None, manual_fix=manual)
 
 
 async def _agent_answer(deps: Deps, task: Task, case_dir: Path, text: str, hint: str,
@@ -234,6 +277,8 @@ def _answer_md(a: Answer) -> str:
         lines.append(f"Флаги: {', '.join(a.flags)}")
     if a.fix is not None:
         lines.append(f"Правка ({a.fix.kind}): {a.fix.fix_id} — {a.fix.summary}")
+    if a.manual_fix:
+        lines += ["**Правка вручную**", a.manual_fix]
     return "\n".join(lines) + "\n"
 
 
