@@ -196,7 +196,12 @@ print("ok")
 PYEOF
     }
     r=$(hb kezekshi "$EXEC_REPO" "$ETC/executor.env" SUPPORT_EXECUTOR_TOKEN "$PY") && ok "heartbeat с токеном исполнителя" || bad "heartbeat исполнителя: ${r#НЕТ }"
-    r=$(hb kezekshi-fix "$FIX_REPO" "$ETC/fixer.env" SUPPORT_FIXER_TOKEN "$FIX_PY") && ok "heartbeat с токеном fixer" || bad "heartbeat fixer: ${r#НЕТ }"
+    fixes=$(as_user kezekshi grep -E '^KEZEKSHI_FIXES=' "$ETC/executor.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr 'A-Z' 'a-z')
+    if [ "$fixes" = "off" ]; then
+        ok "правки кнопкой выключены (KEZEKSHI_FIXES=off): процесс правок не нужен, его heartbeat не проверяю"
+    else
+        r=$(hb kezekshi-fix "$FIX_REPO" "$ETC/fixer.env" SUPPORT_FIXER_TOKEN "$FIX_PY") && ok "heartbeat с токеном fixer" || bad "heartbeat fixer: ${r#НЕТ }"
+    fi
 
     # 4б. Логи с окружением исполнителя (ES_URL / LOGS_SERVICE_*), как их увидит агент
     r=$(as_user kezekshi "$PY" -I - "$EXEC_REPO" "$ETC/executor.env" 2>&1 <<'PYEOF'

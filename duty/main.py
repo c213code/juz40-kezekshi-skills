@@ -339,6 +339,7 @@ async def _process(deps: Deps, support: SupportClient, index: dict[str, str], ta
     for attempt in range(1, ANSWER_ATTEMPTS + 1):
         try:
             await asyncio.to_thread(support.answer, answer)
+            await _send_manual_fix(support, task, answer)
             return
         except Exception as e:  # noqa: BLE001
             status = e.status if isinstance(e, SupportError) else None
@@ -355,6 +356,28 @@ async def _process(deps: Deps, support: SupportClient, index: dict[str, str], ta
         await asyncio.to_thread(support.notify, "duty", f"Агент не смог отправить разбор: {task.message_link}")
     except Exception as e:  # noqa: BLE001
         log.warning("уведомление о потерянном ответе не ушло: %s", e)
+
+
+NOTIFY_MAX = 4000  # лимит /api/duty/notify
+
+
+def manual_fix_message(task: Task, answer: Answer) -> str:
+    """Сообщение дежурному с готовым SQL. Не обрезается: длиннее лимита — только ссылка на случай."""
+    head = f"🛠 Правка вручную · {answer.case_ref} · {task.chat_title or 'чат'}\n{task.message_link}\n\n"
+    text = head + (answer.manual_fix or "")
+    if len(text) <= NOTIFY_MAX:
+        return text
+    return head + ("SQL длиннее сообщения Telegram: он в answer.md случая на VM. "
+                   "Обрезанный SQL не присылаю, чтобы его не выполнили по частям.")
+
+
+async def _send_manual_fix(support: SupportClient, task: Task, answer: Answer) -> None:
+    if not answer.manual_fix:
+        return
+    try:
+        await asyncio.to_thread(support.notify, "duty", manual_fix_message(task, answer))
+    except Exception as e:  # noqa: BLE001 — карточка уже у дежурного, SQL есть в answer.md
+        log.warning("SQL правки по заданию %s не ушёл: %s", task.id, e)
 
 
 async def loop(deps: Deps, support: SupportClient, stop: asyncio.Event, *, handle: Handle = pipeline_handle,

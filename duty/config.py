@@ -38,6 +38,15 @@ def load_env_file(path: Path) -> dict[str, str]:
     return result
 
 
+def _fixes_enabled(env: Mapping[str, str]) -> bool:
+    raw = env.get("KEZEKSHI_FIXES", "").strip().lower()
+    if raw in ("", "on"):
+        return True
+    if raw == "off":
+        return False
+    raise ConfigError(f"KEZEKSHI_FIXES: ожидается on или off, получено {raw!r}")
+
+
 def _required(env: Mapping[str, str], name: str) -> str:
     value = env.get(name, "").strip()
     if not value:
@@ -77,6 +86,9 @@ class Config:
     # сессии для продолжения по уточнениям. В расшифровках есть данные учеников —
     # уборка удаляет файлы старше 30 дней.
     agent_home: Path = DEFAULT_AGENT_HOME
+    # KEZEKSHI_FIXES=off — правок кнопкой нет: дежурный получает готовый SQL
+    # и выполняет его сам (процесс правок и роль записи не нужны).
+    fixes_enabled: bool = True
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Config":
@@ -100,6 +112,7 @@ class Config:
             day_alert_usd=_number(env, "DAY_ALERT_USD", 5.0),
             month_alert_usd=_number(env, "MONTH_ALERT_USD", 150.0),
             agent_home=Path(env.get("KEZEKSHI_AGENT_HOME", "").strip() or DEFAULT_AGENT_HOME),
+            fixes_enabled=_fixes_enabled(env),
         )
 
     @classmethod

@@ -44,3 +44,6 @@ class Answer:
     fix: FixProposal | None
     cost_usd: float
     session_id: str | None
+    # KEZEKSHI_FIXES=off: готовый SQL для дежурного. В тело ответа Support не
+    # входит (там поле «Тебе» обрезается) — уходит отдельным сообщением через notify.
+    manual_fix: str | None = None
